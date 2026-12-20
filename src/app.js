@@ -1,5 +1,5 @@
-import { createEngine, monsFromSave } from './engine.js?v=20261220e';
-import { createRealSim } from './realsim.js?v=20261220e';
+import { createEngine, monsFromSave } from './engine.js?v=20261220f';
+import { createRealSim } from './realsim.js?v=20261220f';
 
 const GAME_ORIGIN = 'https://pokecatch-online.app';
 const SAVE_KEY = 'pokecatch-coach-save';
@@ -341,8 +341,8 @@ function viewRaids(panel) {
   const regs = GAME.regions.filter((r) => bosses[r.key] != null);
   if (!regs.length) return panel.insertAdjacentHTML('beforeend', '<div class="card"><p class="muted">Hoy no hay jefes de raid publicados.</p></div>');
   const pick = panel.dataset.reg && bosses[panel.dataset.reg] ? panel.dataset.reg : (SAVE.dayDraw?.reg && bosses[SAVE.dayDraw.reg] ? SAVE.dayDraw.reg : regs[0].key);
-  panel.insertAdjacentHTML('beforeend', `<div class="controls"><label>Región<select id="reg">${regs.map((r) => `<option value="${r.key}" ${r.key === pick ? 'selected' : ''}>${esc(r.name)}: ${esc(spName(bosses[r.key]))}</option>`).join('')}</select></label></div>`);
-  $('#reg').addEventListener('change', (e) => { panel.dataset.reg = e.target.value; render(); });
+  panel.insertAdjacentHTML('beforeend', `<div class="subtabs raid-regs" role="tablist" aria-label="Región">${regs.map((r) => `<button type="button" role="tab" data-reg="${r.key}" aria-selected="${r.key === pick}">${esc(r.name)}<small>${esc(spName(bosses[r.key]))}</small></button>`).join('')}</div>`);
+  panel.querySelectorAll('.raid-regs [data-reg]').forEach((b) => b.addEventListener('click', () => { panel.dataset.reg = b.dataset.reg; render(); }));
   const id = bosses[pick];
   const foe = E.raidFoe(id);
   const mine = GAME.config.RAID?.MINE || 2;
