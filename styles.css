@@ -132,3 +132,24 @@ input.bad { border-color: var(--accent); outline: 1px solid var(--accent); }
 ul.warn { margin: 10px 0 0; padding-left: 20px; font-size: 14px; }
 .sim-run { margin: 14px 0 0; }
 .intro p { margin: 0; }
+.variant { display: inline-block; font-size: 12px; font-weight: 600; padding: 2px 8px; border-radius: 999px; border: 1px solid var(--line); color: var(--muted); white-space: nowrap; }
+.variant.shiny-v { color: var(--gold); border-color: var(--gold); background: color-mix(in srgb, var(--gold) 12%, transparent); }
+@media (max-width: 640px) {
+  .sim-team thead { display: none; }
+  .sim-team, .sim-team tbody { display: block; }
+  .sim-team tr { display: grid; grid-template-columns: 28px 1fr auto; gap: 6px 8px; align-items: center; padding: 10px 0; border-bottom: 1px solid var(--line); }
+  .sim-team td { display: block; padding: 0; border: 0; }
+  .sim-team td:nth-child(1) { grid-row: 1; grid-column: 1; font-weight: 700; }
+  .sim-team td:nth-child(2) { grid-row: 1; grid-column: 2 / 4; }
+  .sim-team td:nth-child(3) { grid-row: 2; grid-column: 2; }
+  .sim-team td:nth-child(4) { grid-row: 3; grid-column: 2; }
+  .sim-team td:nth-child(5) { grid-row: 2 / 4; grid-column: 3; }
+  .sim-team td:nth-child(6) { grid-row: 1; grid-column: 3; display: none; }
+  .sim-team td:nth-child(3):empty, .sim-team td:nth-child(4):empty, .sim-team td:nth-child(5):empty { display: none; }
+  .sim-team input[list] { min-width: 0; }
+}
+.rank-lbl { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; color: var(--muted); white-space: nowrap; }
+@media (max-width: 640px) {
+  .sim-team td:nth-child(6) { display: block; grid-row: 3; grid-column: 3; text-align: right; }
+  .sim-team td:nth-child(5) { grid-row: 2; }
+}

@@ -544,18 +544,19 @@ function monIndex() {
   const labels = new Map();
   const labelOf = new Map();
   for (const m of sorted) {
-    let l = `${spName(m.id)}${m.shiny ? ' ★' : ''} · Nv. ${m.level}${m.rank ? ` · R${m.rank}` : ''}`;
+    let l = `${spName(m.id)} — ${m.shiny ? '★ SHINY' : 'normal'} · Nv. ${m.level} · Rango ${m.rank || 0}`;
     for (let n = 2; labels.has(l); n++) l = l.replace(/ \(\d+\)$/, '') + ` (${n})`;
     labels.set(l, m);
     labelOf.set(m.uid, l);
   }
-  MON_INDEX = { mons: MONS, labels, labelOf, options: [...labels.keys()].map((l) => `<option value="${esc(l)}"></option>`).join('') };
+  const opts = (keep) => [...labels].filter(([, m]) => keep(m)).map(([l]) => `<option value="${esc(l)}"></option>`).join('');
+  MON_INDEX = { mons: MONS, labels, labelOf, options: { all: opts(() => true), shiny: opts((m) => m.shiny), normal: opts((m) => !m.shiny) } };
   return MON_INDEX;
 }
 
 function defaultSimState() {
   const zones = sortedZones();
-  return { zone: +Object.keys(SAVE.elite || {})[0] || zones[0].id, tier: 1, minRank: 0, runs: 100, slots: [], result: null };
+  return { zone: +Object.keys(SAVE.elite || {})[0] || zones[0].id, tier: 1, minRank: 0, runs: 100, slots: [], result: null, show: 'all' };
 }
 
 const effRank = (slot, st) => {
@@ -606,9 +607,10 @@ function viewSim(panel) {
       <button class="link" id="s-clear">Vaciar</button>
     </div></div>
     <div id="s-suggest-progress"></div>
-    <datalist id="s-mons">${idx.options}</datalist>
+    <div class="controls"><label>Buscar entre<select id="s-show">${[['all', 'Todos mis Pokémon'], ['shiny', 'Solo los shiny ★'], ['normal', 'Solo los normales']].map(([k, t]) => `<option value="${k}" ${k === (st.show || 'all') ? 'selected' : ''}>${t}</option>`).join('')}</select></label></div>
+    <datalist id="s-mons">${idx.options[st.show || 'all']}</datalist>
     <div class="table-wrap"><table class="sim-team">
-      <thead><tr><th>#</th><th>Pokémon</th><th>Tipos</th><th>Rango para simular</th><th></th></tr></thead>
+      <thead><tr><th>#</th><th>Pokémon</th><th>Variante</th><th>Tipos</th><th>Rango para simular</th><th></th></tr></thead>
       <tbody>${Array.from({ length: size }, (_, i) => {
         const s = st.slots[i];
         const m = s && monByUid(s.uid);
@@ -617,8 +619,9 @@ function viewSim(panel) {
         return `<tr data-i="${i}">
           <td>${i + 1}</td>
           <td><input class="s-mon" list="s-mons" placeholder="Escribe para buscar…" value="${m ? esc(idx.labelOf.get(m.uid)) : ''}" autocomplete="off"></td>
+          <td>${m ? (m.shiny ? '<span class="variant shiny-v">★ Shiny</span>' : '<span class="variant">Normal</span>') : ''}</td>
           <td>${m ? typesOf(m.id) : ''}</td>
-          <td>${m ? `<select class="s-rank">${Array.from({ length: rmax + 1 }, (_, r) => `<option value="${r}" ${r === eff ? 'selected' : ''}>${r === cur ? `${r} (actual)` : r}</option>`).join('')}</select>` : ''}</td>
+          <td>${m ? `<label class="rank-lbl">Rango <select class="s-rank">${Array.from({ length: rmax + 1 }, (_, r) => `<option value="${r}" ${r === eff ? 'selected' : ''}>${r === cur ? `${r} (actual)` : r}</option>`).join('')}</select></label>` : ''}</td>
           <td>${m ? '<button class="link s-del" title="Quitar">✕</button>' : ''}</td>
         </tr>`;
       }).join('')}</tbody>
@@ -636,6 +639,7 @@ function viewSim(panel) {
   $('#s-tier').addEventListener('change', (e) => { st.tier = +e.target.value; reset(); });
   $('#s-minrank').addEventListener('change', (e) => { st.minRank = +e.target.value; st.slots.forEach((s) => { s.rank = null; }); reset(); });
   $('#s-runs').addEventListener('change', (e) => { st.runs = +e.target.value; });
+  $('#s-show').addEventListener('change', (e) => { st.show = e.target.value; $('#s-mons').innerHTML = idx.options[st.show]; });
   $('#s-clear').addEventListener('click', () => { st.slots = []; reset(); });
   panel.querySelectorAll('tr[data-i]').forEach((tr) => {
     const i = +tr.dataset.i;
