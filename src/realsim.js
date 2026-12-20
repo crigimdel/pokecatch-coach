@@ -90,6 +90,7 @@ export function createRealSim(saveText) {
     const d = e.data || {};
     const job = pending.get(d.id);
     if (!job) return;
+    job.seen = Date.now();
     if (d.type === 'progress') job.onProgress?.(d);
     if (d.type === 'done') { pending.delete(d.id); d.error ? job.reject(new Error(d.error)) : job.resolve(d); }
   }
@@ -132,7 +133,24 @@ export function createRealSim(saveText) {
     return answer;
   }
 
-  return {
+  // Vigilante: si el motor deja de contestar (p. ej. el móvil congeló la página), se reinicia
+  // y el trabajo falla con un aviso en vez de quedarse esperando para siempre.
+  let watchdog = null;
+  const api = {};
+  function watch() {
+    if (watchdog) return;
+    watchdog = setInterval(() => {
+      if (!pending.size) { clearInterval(watchdog); watchdog = null; return; }
+      if (document.hidden) { for (const j of pending.values()) j.seen = Date.now(); return; }
+      if ([...pending.values()].some((j) => Date.now() - j.seen > 30000)) {
+        const jobs = [...pending.values()];
+        api.destroy();
+        for (const j of jobs) j.reject(new Error('El motor del juego ha dejado de responder. Vuelve a intentarlo.'));
+      }
+    }, 2000);
+  }
+
+  return Object.assign(api, {
     // Arranca el juego (solo la primera vez). Devuelve una promesa.
     ready() {
       if (!ready) ready = start().catch((err) => { ready = null; throw err; });
@@ -142,10 +160,15 @@ export function createRealSim(saveText) {
     async run(q, onProgress) {
       await this.ready();
       const id = nextId++;
-      const p = new Promise((resolve, reject) => pending.set(id, { resolve, reject, onProgress }));
+      const p = new Promise((resolve, reject) => pending.set(id, { resolve, reject, onProgress, seen: Date.now() }));
+      watch();
       frame.contentWindow.postMessage({ type: 'run', id, ...q }, '*');
       p.id = id;
       return p;
+    },
+    // Cancela solo un trabajo (el resto sigue).
+    cancel(id) {
+      if (pending.has(id)) frame?.contentWindow.postMessage({ type: 'cancel', id }, '*');
     },
     cancelAll() {
       for (const id of pending.keys()) frame?.contentWindow.postMessage({ type: 'cancel', id }, '*');
@@ -158,5 +181,5 @@ export function createRealSim(saveText) {
       ready = null;
       pending.clear();
     },
-  };
+  });
 }

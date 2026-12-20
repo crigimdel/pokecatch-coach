@@ -1,5 +1,5 @@
-import { createEngine, monsFromSave } from './engine.js?v=20261220f';
-import { createRealSim } from './realsim.js?v=20261220f';
+import { createEngine, monsFromSave } from './engine.js?v=20261220g';
+import { createRealSim } from './realsim.js?v=20261220g';
 
 const GAME_ORIGIN = 'https://pokecatch-online.app';
 const SAVE_KEY = 'pokecatch-coach-save';
@@ -538,8 +538,11 @@ async function optimizeZone(z, tier, minRank, onProgress, token) {
   const stale = () => token !== renderToken;
   const go = async (c, runs) => {
     if (stale()) throw new Cancelled();
-    const r = await SIM.run({ zone: z.id, tier, uids: c.uids, ranks, runs }, (d) => (stale() ? SIM.cancelAll() : onProgress(base + d.done, total)));
-    if (r.cancelled) throw new Cancelled();
+    const r = await SIM.run({ zone: z.id, tier, uids: c.uids, ranks, runs }, (d) => (stale() ? SIM.cancel(d.id) : onProgress(base + d.done, total)));
+    if (r.cancelled) {
+      if (stale()) throw new Cancelled();
+      return go(c, runs); // cancelada por error: repetir
+    }
     c.wins += r.wins;
     c.done += r.done;
     base += runs;
@@ -817,11 +820,11 @@ function viewSim(panel) {
       await SIM.ready();
       if (token !== renderToken) return;
       const r = await SIM.run({ zone: z.id, tier: st.tier, uids: st.slots.map((s) => s.uid), ranks, runs: st.runs }, (d) => {
-        if (token !== renderToken) SIM.cancelAll();
+        if (token !== renderToken) SIM.cancel(d.id);
         else resultBox.innerHTML = progressHtml(d.done, st.runs, 'Simulando combates…');
       });
-      if (r.cancelled || token !== renderToken) return;
-      st.result = { wins: r.wins, done: r.done };
+      if (token !== renderToken) return;
+      st.result = r.cancelled ? { error: 'La simulación se ha interrumpido. Vuelve a pulsar Simular.' } : { wins: r.wins, done: r.done };
     } catch (err) {
       if (token !== renderToken) return;
       st.result = { error: err.message };
