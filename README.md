@@ -8,7 +8,7 @@ Recomendador de equipos para [PokeCatch Online](https://pokecatch-online.app/): 
 - **Jefe mundial**: tus 6 Pokémon más potentes, sin repetir especie (como exige el juego).
 - **Torre**: el equipo que mejor cubre a los rivales posibles de una planta (por nivel y tipo).
 - **Legendarios y Élite**: cada zona legendaria, los legendarios errantes (Raikou, Entei, Suicune, Latias, Latios, Mesprit, Tornadus, Thundurus) y las megas legendarias, en normal o en Élite I–V. Prueba varios equipos con **combates reales del motor del juego** y te da el que más gana, con su probabilidad de victoria real.
-- **Simulador**: eliges el combate y el equipo con un buscador con sprites (o te lo sugiere), subes a mano el rango de cada Pokémon hasta donde podrías llegar y simula cientos de combates reales.
+- **Simulador**: eliges el combate y el equipo con un buscador (o te lo sugiere), subes a mano el rango de cada Pokémon hasta donde podrías llegar y simula cientos de combates reales.
 - **Cualquier Pokémon**: eliges el rival y su nivel.
 
 Proyecto de fans, sin relación con PokeCatch Online ni con The Pokémon Company.

@@ -1,5 +1,5 @@
-import { createEngine, monsFromSave } from './engine.js?v=20261220c';
-import { createRealSim } from './realsim.js?v=20261220c';
+import { createEngine, monsFromSave } from './engine.js?v=20261220d';
+import { createRealSim } from './realsim.js?v=20261220d';
 
 const GAME_ORIGIN = 'https://pokecatch-online.app';
 const SAVE_KEY = 'pokecatch-coach-save';
@@ -115,7 +115,7 @@ async function copyBookmarklet(url) {
   }
   out.className = 'copy-status ' + (ok ? 'ok' : 'bad');
   out.textContent = ok
-    ? '✔ Copiado. Ahora crea el marcador (pasos 2 y 3) y pega el código en su dirección.'
+    ? 'Copiado. Ahora crea el marcador (pasos 2 y 3) y pega el código en su dirección.'
     : 'No he podido copiarlo automáticamente: mantén pulsado el cuadro de abajo, «Seleccionar todo» y «Copiar».';
 }
 
@@ -243,8 +243,11 @@ function renderTabs() {
   nav.querySelectorAll('button').forEach((b) => b.addEventListener('click', () => {
     currentTab = b.dataset.tab;
     nav.querySelectorAll('button').forEach((x) => x.setAttribute('aria-selected', x === b));
+    b.scrollIntoView({ inline: 'nearest', block: 'nearest' });
     render();
   }));
+  // En el móvil las pestañas se desplazan en horizontal: que la activa quede a la vista.
+  nav.querySelector('[aria-selected=true]')?.scrollIntoView({ inline: 'nearest', block: 'nearest' });
 }
 
 function render() {
@@ -265,14 +268,11 @@ const moveName = (k) => (k && GAME.moves[k] ? GAME.moves[k].n : '—');
 const typeChip = (t) => `<span class="type" style="background:${TYPE_ES[t]?.[1] || '#888'}">${TYPE_ES[t]?.[0] || t}</span>`;
 const typesOf = (id) => `<span class="chips">${(GAME.species[id]?.t || []).map(typeChip).join('')}</span>`;
 const monLabel = (m) => `${esc(spName(m.id))}${m.shiny ? ' <span class="shiny" title="Shiny">★</span>' : ''}`;
-// Sprites del propio juego (pesan menos de 1 KB, el navegador los guarda una semana y solo se cargan al verse).
-const SPRITES = 'https://pokecatch-online.app/assets/pokemon/';
-const sprite = (id, shiny, cls = '') => `<img class="sprite ${cls}" src="${SPRITES}${shiny ? 'shiny/' : ''}${id}.png" alt="" width="68" height="56" loading="lazy" decoding="async" onerror="this.style.visibility='hidden'">`;
 const extras = (m) => [m.rank ? `Rango ${m.rank}` : '', m.fav ? 'Favorito' : ''].filter(Boolean).map((x) => `<span class="tag">${x}</span>`).join(' ');
 
 function foeCard(id, { level, title, tags = [], note = '' }) {
   return `<div class="card"><div class="foe">
-    ${sprite(id, false, 'big')}<div><div class="muted">${esc(title)}</div><div class="name">${esc(spName(id))}</div></div>
+    <div><div class="muted">${esc(title)}</div><div class="name">${esc(spName(id))}</div></div>
     ${typesOf(id)}<span class="tag">Nv. ${level}</span>${tags.map((t) => `<span class="tag">${esc(t)}</span>`).join('')}
   </div>${note ? `<p class="note">${note}</p>` : ''}</div>`;
 }
@@ -280,7 +280,7 @@ function foeCard(id, { level, title, tags = [], note = '' }) {
 function counterCards(team, foe) {
   const maxV = Math.max(...team.map((r) => r.value), 1e-9);
   return `<div class="grid">${team.map((r, i) => `<div class="mon">
-      <div class="head"><span class="nm"><span class="rank-badge">${i + 1}</span>${sprite(r.mon.id, r.mon.shiny)}${monLabel(r.mon)}</span><span class="lv">Nv. ${r.mon.level}</span></div>
+      <div class="head"><span class="nm"><span class="idx">${i + 1}</span>${monLabel(r.mon)}</span><span class="lv">Nv. ${r.mon.level}</span></div>
       ${typesOf(r.mon.id)} ${extras(r.mon)}
       <dl>
         <dt>Ataque</dt><dd>${esc(moveName(r.move))}</dd>
@@ -311,7 +311,7 @@ function winBox(p, caption, { real = false, n = 0 } = {}) {
   const margin = real && n ? Math.round(100 * 1.96 * Math.sqrt(Math.max(p * (1 - p), 0.25 / n) / n)) : 0;
   const title = real ? 'Combates completos simulados con el motor del propio juego.' : 'Estimación rápida y aproximada: el modelo simplificado de duelos del juego (no tiene en cuenta todo lo del combate real).';
   return `<div class="win ${cls}${real ? ' real' : ''}" title="${title}">
-    <div class="win-pct">${pct} %${margin ? `<small>±${margin}</small>` : ''}</div><div class="win-txt"><b>${real ? 'Probabilidad de victoria real' : 'Probabilidad de victoria (aprox.)'}</b><span>${caption}</span></div></div>`;
+    <div class="win-pct">${pct}<small>%</small></div><div class="win-txt"><b>${real ? 'Victorias' : 'Victorias, estimación'}</b><span>${caption}${margin ? ` · margen ±${margin}` : ''}</span></div></div>`;
 }
 
 const RULES_NOTE = 'Como en el juego: una sola mega por equipo y sin repetir el mismo Pokémon (puedes llevar la misma especie si uno es shiny y el otro no).';
@@ -341,7 +341,7 @@ function viewRaids(panel) {
   const regs = GAME.regions.filter((r) => bosses[r.key] != null);
   if (!regs.length) return panel.insertAdjacentHTML('beforeend', '<div class="card"><p class="muted">Hoy no hay jefes de raid publicados.</p></div>');
   const pick = panel.dataset.reg && bosses[panel.dataset.reg] ? panel.dataset.reg : (SAVE.dayDraw?.reg && bosses[SAVE.dayDraw.reg] ? SAVE.dayDraw.reg : regs[0].key);
-  panel.insertAdjacentHTML('beforeend', `<div class="controls"><label>Región<select id="reg">${regs.map((r) => `<option value="${r.key}" ${r.key === pick ? 'selected' : ''}>${esc(r.name)} — ${esc(spName(bosses[r.key]))}</option>`).join('')}</select></label></div>`);
+  panel.insertAdjacentHTML('beforeend', `<div class="controls"><label>Región<select id="reg">${regs.map((r) => `<option value="${r.key}" ${r.key === pick ? 'selected' : ''}>${esc(r.name)}: ${esc(spName(bosses[r.key]))}</option>`).join('')}</select></label></div>`);
   $('#reg').addEventListener('change', (e) => { panel.dataset.reg = e.target.value; render(); });
   const id = bosses[pick];
   const foe = E.raidFoe(id);
@@ -356,7 +356,7 @@ function viewMega(panel) {
   if (!DAY || DAY.failed || !DAY.mega) return dayMissing(panel);
   const weeks = [['Esta semana', DAY.mega], ['La próxima semana', DAY.megaNext]].filter(([, w]) => w?.boss);
   const sel = panel.dataset.week ? +panel.dataset.week : 0;
-  panel.insertAdjacentHTML('beforeend', `<div class="controls"><label>Semana<select id="week">${weeks.map(([l, w], i) => `<option value="${i}" ${i === sel ? 'selected' : ''}>${l} (${esc(w.week)}) — ${esc(spName(w.boss))}</option>`).join('')}</select></label></div>`);
+  panel.insertAdjacentHTML('beforeend', `<div class="controls"><label>Semana<select id="week">${weeks.map(([l, w], i) => `<option value="${i}" ${i === sel ? 'selected' : ''}>${l} (${esc(w.week)}): ${esc(spName(w.boss))}</option>`).join('')}</select></label></div>`);
   $('#week').addEventListener('change', (e) => { panel.dataset.week = e.target.value; render(); });
   const w = weeks[sel]?.[1];
   if (!w || !GAME.species[w.boss]) return panel.insertAdjacentHTML('beforeend', '<div class="card"><p class="muted">No conozco a este jefe.</p></div>');
@@ -372,7 +372,7 @@ function viewBloc(panel) {
   const steps = E.blocSteps(taste);
   const last = SAVE.bloc?.last?.step;
   const step = panel.dataset.step != null ? +panel.dataset.step : Math.min(steps.length - 1, Number.isFinite(last) ? last : 0);
-  panel.insertAdjacentHTML('beforeend', `<div class="controls"><label>Escalón del jefe<select id="step">${steps.map((s, i) => `<option value="${i}" ${i === step ? 'selected' : ''}>${i + 1} — Nv. ${s.lv}${s.r ? ' · rango ' + s.r : ''}</option>`).join('')}</select></label></div>`);
+  panel.insertAdjacentHTML('beforeend', `<div class="controls"><label>Escalón del jefe<select id="step">${steps.map((s, i) => `<option value="${i}" ${i === step ? 'selected' : ''}>${i + 1}. Nv. ${s.lv}${s.r ? ' · rango ' + s.r : ''}</option>`).join('')}</select></label></div>`);
   $('#step').addEventListener('change', (e) => { panel.dataset.step = e.target.value; render(); });
   const r = E.blocTeam(MONS, boss, step, taste);
   const tasteTxt = taste === 'all' ? 'todos los gustos' : `le gusta ${taste}`;
@@ -380,7 +380,7 @@ function viewBloc(panel) {
   panel.insertAdjacentHTML('beforeend', foeCard(boss, { level: r.boss.level, title: `Jefe del bloque de hoy (${DAY.bloc.day})`, tags: [`${fmt(r.boss.hp)} PS`, tasteTxt],
     note: `Movimientos del jefe: ${(r.boss.moves || []).map(moveName).map(esc).join(', ') || '—'}.${bestTxt}` })
     + `<div class="card"><h3>Tu mejor equipo (${r.team.length})</h3><div class="grid">${r.team.map((x, i) => `<div class="mon">
-        <div class="head"><span class="nm"><span class="rank-badge">${i + 1}</span>${sprite(x.mon.id, x.mon.shiny)}${monLabel(x.mon)}</span><span class="lv">Nv. ${x.mon.level}</span></div>
+        <div class="head"><span class="nm"><span class="idx">${i + 1}</span>${monLabel(x.mon)}</span><span class="lv">Nv. ${x.mon.level}</span></div>
         ${typesOf(x.mon.id)} ${extras(x.mon)}
         <dl><dt>Ataque</dt><dd>${esc(moveName(x.move))}</dd><dt>Daño/golpe</dt><dd>${fmt(x.hit)} PS</dd><dt>Aguanta</dt><dd>~${fmt(x.survives, 1)} golpes</dd></dl></div>`).join('')}</div>
       ${rankingTable(r.ranking, [
@@ -398,7 +398,7 @@ function viewWorldBoss(panel) {
   panel.insertAdjacentHTML('beforeend', `<div class="card"><h2>Jefe mundial</h2>
     <p>Contra el jefe mundial el tipo no importa: el daño de cada Pokémon es su <strong>Ataque o Ataque Especial más alto</strong> (con el bonus shiny y el de rango). El juego no deja repetir la misma especie en el equipo ni llevar más de una mega. Aquí no hay victoria o derrota: cuenta el daño total.</p></div>
     <div class="card"><h3>Tu mejor equipo (${team.length})</h3><div class="grid">${team.map((r, i) => `<div class="mon">
-      <div class="head"><span class="nm"><span class="rank-badge">${i + 1}</span>${sprite(r.mon.id, r.mon.shiny)}${monLabel(r.mon)}</span><span class="lv">Nv. ${r.mon.level}</span></div>
+      <div class="head"><span class="nm"><span class="idx">${i + 1}</span>${monLabel(r.mon)}</span><span class="lv">Nv. ${r.mon.level}</span></div>
       ${typesOf(r.mon.id)} ${extras(r.mon)}<dl><dt>Potencia</dt><dd>${fmt(r.power)}</dd></dl></div>`).join('')}</div>
       ${rankingTable(ranking, [{ h: 'Potencia', num: true, v: (r) => fmt(r.power) }])}
       ${used.size ? `<p class="note">He quitado ${used.size} Pokémon que ya atacaron hoy.</p>` : ''}</div>`);
@@ -437,7 +437,7 @@ function viewTower(panel) {
       <p>Rivales de nivel <strong>${level}</strong> con tipo ${types.map(typeChip).join(' ')}: ${pool.length} especies posibles (formas finales, sin legendarios). Tu récord: planta ${top}.</p></div>
     <div class="card"><div class="team-head"><h3>Equipo con mejor cobertura (${team.length})</h3>${winBox(pTower, `media contra ${draws} plantas al azar de ${T.SIZE || 3} rivales`)}</div><div class="grid">${team.map((r, i) => {
       const w = worst(r);
-      return `<div class="mon"><div class="head"><span class="nm"><span class="rank-badge">${i + 1}</span>${sprite(r.mon.id, r.mon.shiny)}${monLabel(r.mon)}</span><span class="lv">Nv. ${r.mon.level}</span></div>
+      return `<div class="mon"><div class="head"><span class="nm"><span class="idx">${i + 1}</span>${monLabel(r.mon)}</span><span class="lv">Nv. ${r.mon.level}</span></div>
         ${typesOf(r.mon.id)} ${extras(r.mon)}
         <dl><dt>Eficacia media</dt><dd><div class="bar"><i style="width:${(100 * r.avg).toFixed(0)}%"></i></div></dd>
         <dt>Peor rival</dt><dd>${esc(spName(w.foe.id))}</dd></dl></div>`;
@@ -459,7 +459,7 @@ const sortedZones = () => [...GAME.zones].sort((a, b) => GAME.regions.findIndex(
 const ZONE_GROUPS = [['zone', 'Zonas legendarias'], ['roam', 'Legendarios errantes'], ['mega', 'Megas legendarias']];
 const zoneOptions = (zid) => ZONE_GROUPS.map(([kind, label]) => {
   const zs = sortedZones().filter((z) => (z.kind || 'zone') === kind);
-  return zs.length ? `<optgroup label="${label}">${zs.map((z) => `<option value="${z.id}" ${z.id === zid ? 'selected' : ''}>${esc(spName(z.id))} — ${esc(z.zone || '')} (${esc(regionName(z.region))})</option>`).join('')}</optgroup>` : '';
+  return zs.length ? `<optgroup label="${label}">${zs.map((z) => `<option value="${z.id}" ${z.id === zid ? 'selected' : ''}>${esc(spName(z.id))} · ${esc(z.zone || '')}, ${esc(regionName(z.region))}</option>`).join('')}</optgroup>` : '';
 }).join('');
 const tierOptions = (tier) => `<option value="0">Zona legendaria</option>${[1, 2, 3, 4, 5].map((t) => `<option value="${t}" ${t === tier ? 'selected' : ''}>${tierName(t)}</option>`).join('')}`;
 const monByUid = (uid) => MONS.find((m) => m.uid === uid);
@@ -579,7 +579,7 @@ function viewZones(panel) {
       if (token !== renderToken) return;
       const { best, cands } = res;
       const savedKey = (SAVE.elite?.[z.id]?.team || []).map((t) => t.uid).sort().join();
-      show(best.uids, winBox(best.wins / best.done, `${fmt(best.wins)} victorias en ${fmt(best.done)} combates simulados con el motor del juego`, { real: true, n: best.done }));
+      show(best.uids, winBox(best.wins / best.done, `${fmt(best.wins)} de ${fmt(best.done)} combates simulados`, { real: true, n: best.done }));
       box.insertAdjacentHTML('beforeend', `
         <div class="actions"><button class="primary" id="to-sim">Abrir en el simulador</button></div>
         ${best.wins === 0 ? `<p class="warn">Ninguno de los equipos probados gana este combate. Prueba en el simulador qué pasa si subes de rango a tus Pokémon.</p>` : ''}
@@ -593,7 +593,7 @@ function viewZones(panel) {
     .catch((err) => {
       if (err instanceof Cancelled || token !== renderToken) return;
       const p = E.winChance(first.map(monByUid), [foe], { kind: 'static', levelCap: foe.level });
-      show(first, winBox(p, 'estimación aproximada, puede ser demasiado optimista'));
+      show(first, winBox(p, 'puede ser demasiado optimista'));
       box.insertAdjacentHTML('beforeend', simUnavailable(err));
     });
 }
@@ -626,7 +626,7 @@ function searchMons(text, show, limit = 40) {
   return { total: rows.length, rows: rows.slice(0, limit).map((r) => r.m) };
 }
 const variantTag = (m) => (m.shiny ? '<span class="variant shiny-v">★ Shiny</span>' : '<span class="variant">Normal</span>');
-const pickRow = (m, i) => `<li role="option" data-uid="${esc(m.uid)}" data-i="${i}">${sprite(m.id, m.shiny)}
+const pickRow = (m, i) => `<li role="option" data-uid="${esc(m.uid)}" data-i="${i}">
   <span class="pk-main"><b>${esc(spName(m.id))}</b> ${variantTag(m)}<span class="pk-sub">Nv. ${m.level} · Rango ${m.rank || 0}${m.fav ? ' · Favorito' : ''}</span></span>${typesOf(m.id)}</li>`;
 
 // Cuadro de búsqueda con lista desplegable (sirve igual con dedo que con teclado).
@@ -708,7 +708,7 @@ function viewSim(panel) {
   const problems = simProblems(st);
   const reset = () => { st.result = null; render(); };
 
-  panel.insertAdjacentHTML('beforeend', `<div class="card intro"><p>Elige un combate y un equipo, ajusta el rango de cada Pokémon hasta donde podrías subirlo y simula. Cada combate se juega entero con el motor del propio juego, dentro de tu navegador.</p></div>
+  panel.insertAdjacentHTML('beforeend', `<p class="lead">Elige un combate y un equipo, ajusta el rango de cada Pokémon hasta donde podrías subirlo y simula. Cada combate se juega entero con el motor del propio juego, en tu navegador.</p>
     <div class="controls">
       <label>Legendario<select id="s-zone">${zoneOptions(z.id)}</select></label>
       <label>Dificultad<select id="s-tier">${tierOptions(st.tier)}</select></label>
@@ -730,11 +730,11 @@ function viewSim(panel) {
         const eff = s ? effRank(s, st) : 0;
         return `<tr data-i="${i}">
           <td>${i + 1}</td>
-          <td><div class="pk-field">${m ? sprite(m.id, m.shiny) : '<span class="sprite empty"></span>'}<div class="pk-wrap"><input class="s-mon" type="search" enterkeyhint="search" placeholder="Busca un Pokémon…" value="${m ? esc(spName(m.id) + (m.shiny ? ' ★' : '') + ' · Nv. ' + m.level) : ''}" autocomplete="off" autocapitalize="off" spellcheck="false"></div></div></td>
+          <td><div class="pk-field"><div class="pk-wrap"><input class="s-mon" type="search" enterkeyhint="search" placeholder="Busca un Pokémon…" value="${m ? esc(spName(m.id) + (m.shiny ? ' ★' : '') + ' · Nv. ' + m.level) : ''}" autocomplete="off" autocapitalize="off" spellcheck="false"></div></div></td>
           <td>${m ? variantTag(m) : ''}</td>
           <td>${m ? typesOf(m.id) : ''}</td>
           <td>${m ? `<label class="rank-lbl">Rango <select class="s-rank">${Array.from({ length: rmax + 1 }, (_, r) => `<option value="${r}" ${r === eff ? 'selected' : ''}>${r === cur ? `${r} (actual)` : r}</option>`).join('')}</select></label>` : ''}</td>
-          <td>${m ? '<button class="link s-del" title="Quitar">✕</button>' : ''}</td>
+          <td>${m ? '<button class="link s-del">Quitar</button>' : ''}</td>
         </tr>`;
       }).join('')}</tbody>
     </table></div>
@@ -770,7 +770,7 @@ function viewSim(panel) {
     const r = st.result;
     if (!r) return;
     resultBox.innerHTML = r.error ? simUnavailable({ message: r.error })
-      : `<div class="team-head">${winBox(r.wins / r.done, `${fmt(r.wins)} victorias en ${fmt(r.done)} combates simulados con el motor del juego`, { real: true, n: r.done })}</div>`;
+      : `<div class="team-head">${winBox(r.wins / r.done, `${fmt(r.wins)} de ${fmt(r.done)} combates simulados`, { real: true, n: r.done })}</div>`;
   };
   showResult();
 
