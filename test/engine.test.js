@@ -126,3 +126,14 @@ test('probabilidad de victoria: estable, entre 0 y 1, y mejor con mejor equipo',
   assert.ok(a > R.winChance(weak, foe));
   assert.equal(R.winChance([], foe), 0);
 });
+
+// Retoques del simulador real sobre el código del juego (con nombres minificados cualquiera).
+test('patchApp aplica los tres retoques y falla si el juego cambia', async () => {
+  const { patchApp } = await import('../src/realsim.js');
+  const src = 'x;q.TYPE_CHART={};function bt(c,k){if(k?!sa.eliteOpen(ze)||!sa.eliteCan(c,k):ct!=="open"&&ct!=="sealed")return!1;return k?{}:ct==="sealed"?{id:c,riddle:1}:{}}';
+  const out = patchApp(src);
+  assert.ok(out.includes('window.__PC=q,q.TYPE_CHART='));
+  assert.ok(out.includes('k?!1:!1)return!1'));
+  assert.ok(out.includes('}:!1?{id:c,riddle'));
+  assert.throws(() => patchApp('q.TYPE_CHART={}'), /no es compatible/);
+});

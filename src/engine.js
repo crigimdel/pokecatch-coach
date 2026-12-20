@@ -158,7 +158,8 @@ export function createEngine(game, save = null) {
 
   // --- Reglas de equipo ----------------------------------------------------------------------
   // Game.beingOf: cada Pokémon cuenta como "especie + shiny"; todas las megas comparten la misma
-  // clave ("Une seule Méga par équipe"). En la Élite manda Game.speciesOf (shiny o no, misma especie).
+  // clave ("Une seule Méga par équipe"). bySpecies (sin repetir especie aunque sea shiny) queda como opción;
+  // el Coach no la usa: en la Élite también se puede llevar la misma especie si una es shiny.
   const beingOf = (m) => sp(m.id)?.b ?? (m.shiny ? 'shiny:' : 'mon:') + m.id;
   const speciesOf = (m) => sp(m.id)?.b ?? 'sp:' + m.id;
   const isMega = (m) => sp(m.id)?.mega != null;

@@ -118,3 +118,17 @@ details.more summary { cursor: pointer; font-weight: 600; margin-bottom: 8px; }
 .win.good .win-pct { color: var(--ok); }
 .win.mid .win-pct { color: var(--warn); }
 .win.bad .win-pct { color: var(--accent); }
+.win-pct small { font-size: 13px; font-weight: 600; color: var(--muted); margin-left: 4px; }
+.win.real { border-color: currentColor; border-width: 2px; }
+.progress { min-width: 220px; display: flex; flex-direction: column; gap: 4px; font-size: 12px; }
+.progress .bar { height: 8px; }
+.actions { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; margin-top: 12px; }
+.team-head .actions { margin-top: 0; }
+button.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); font-weight: 600; }
+button:disabled { opacity: .5; cursor: not-allowed; }
+.sim-team input[list] { width: 100%; min-width: 240px; }
+.sim-team td { vertical-align: middle; }
+input.bad { border-color: var(--accent); outline: 1px solid var(--accent); }
+ul.warn { margin: 10px 0 0; padding-left: 20px; font-size: 14px; }
+.sim-run { margin: 14px 0 0; }
+.intro p { margin: 0; }

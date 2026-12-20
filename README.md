@@ -7,7 +7,8 @@ Recomendador de equipos para [PokeCatch Online](https://pokecatch-online.app/): 
 - **Jefe del bloque**: el jefe del día en cada escalón, con tu mejor equipo de 10.
 - **Jefe mundial**: tus 6 Pokémon más potentes, sin repetir especie (como exige el juego).
 - **Torre**: el equipo que mejor cubre a los rivales posibles de una planta (por nivel y tipo).
-- **Legendarios y Élite**: cada zona legendaria, en normal o en Élite I–V (con el límite de legendarios).
+- **Legendarios y Élite**: cada zona legendaria, en normal o en Élite I–V. Prueba varios equipos con **combates reales del motor del juego** y te da el que más gana, con su probabilidad de victoria real.
+- **Simulador**: eliges el combate y el equipo (o te lo sugiere), subes a mano el rango de cada Pokémon hasta donde podrías llegar y simula cientos de combates reales.
 - **Cualquier Pokémon**: eliges el rival y su nivel.
 
 Proyecto de fans, sin relación con PokeCatch Online ni con The Pokémon Company.
@@ -24,7 +25,7 @@ También se puede subir el archivo de la partida a mano (la web explica cómo ex
 
 - No hay servidor: tu partida se procesa **solo en tu navegador** y se guarda en su almacenamiento local para que no tengas que cargarla cada vez. El botón «Olvidar partida» la borra.
 - No se pide ninguna contraseña ni token. El marcador lee la copia de la partida que el juego guarda en tu navegador (`localStorage['gachamon-save-v1']`) y se la pasa al Coach con `postMessage`, que solo acepta mensajes del origen `https://pokecatch-online.app`.
-- La única petición externa es el archivo diario público del juego (jefes de raid, mega-raid y bloque).
+- Peticiones externas: el archivo diario público del juego (jefes de raid, mega-raid y bloque) y, solo si usas los combates reales, el código del juego (ver abajo).
 
 ¿Por qué no hay un botón de «iniciar sesión con tu cuenta del juego»? El inicio de sesión del juego (Google o Discord a través de Supabase) solo devuelve al jugador a las direcciones que autoriza su desarrollador, y manejar los tokens de sesión de otros jugadores sería un riesgo para sus cuentas. El marcador consigue lo mismo sin tocar credenciales.
 
@@ -43,11 +44,22 @@ El motor (`src/engine.js`) reproduce las fórmulas que el propio juego usa en su
 | Jefe mundial | `WorldBoss.power` / `autoTeam` |
 | Jefe del bloque | `BlocBoss.bossAt` (+ una estimación de su simulación) |
 | Probabilidad de victoria | `Adventure.winChance` (serie de duelos simulada 2.000 veces) |
-| Reglas de equipo: una sola mega, sin repetir Pokémon (especie + shiny; en la Élite, especie) | `Game.beingOf` / `speciesOf` |
+| Reglas de equipo: una sola mega, sin repetir Pokémon (especie + shiny); en la Élite, como mucho un legendario | `Game.beingOf`, `ELITE.LEGENDS` |
 
 `tools/verify-against-game.mjs` lo comprueba contra el juego real: con una partida de prueba, las estadísticas, PS y potencias salen idénticas y el valor de counter coincide al 0,01 % (contra rivales normales, jefes de raid, zonas legendarias y Élite).
 
 La probabilidad de victoria usa el mismo modelo de duelos que el juego y coincide con su `winChance` dentro del margen de su propio azar (±1,5 %). Es el modelo simplificado del juego: no tiene en cuenta los PS extra de los jefes ni la ayuda de tus aliados en las raids.
+
+### Combates reales (Legendarios, Élite y Simulador)
+
+Para estas pestañas el Coach no estima: ejecuta **el propio código del juego** dentro de tu navegador y juega combates completos con su motor (`Game.sandbox` + `Adventure.startZone` + `Adventure.step`). Así cuentan todas las mecánicas (ráfagas, rabia del jefe, estados, resistencias de la Élite, el 10 % de los rangos por encima del nivel de Élite…).
+
+- `src/realsim.js` descarga `boot.js` del juego (como mucho cada 6 h) y su bundle (unos 4,4 MB, **una sola vez por versión del juego**: se guarda en la caché del navegador).
+- El juego corre en `sim.html`, un iframe con `sandbox="allow-scripts"` (origen opaco) y una CSP que **bloquea toda la red**: no puede hablar con su servidor, ni ver tu sesión, ni guardar nada. Recibe una copia de tu partida en memoria.
+- Al bundle se le aplican tres retoques mínimos (exponer su espacio de nombres y dejar empezar cualquier zona o nivel de Élite aunque no lo tengas desbloqueado). Si el juego cambia y no encajan, el Coach lo dice y vuelve a la estimación.
+- Comprobado contra la página real del juego: el mismo equipo contra Giratina Élite I gana el 90 % en el juego (135/150) y el 92 % en el Coach (183/200).
+
+Las demás pestañas usan la estimación rápida del modelo de duelos del juego, que es más optimista.
 
 Lo que es una estimación: el orden del **jefe del bloque** (el juego simula el combate segundo a segundo), la **torre** (las plantas sacan 3 rivales al azar cada semana; el Coach cubre todos los posibles) y la **mega-raid** (el juego no publica todos sus ajustes).
 

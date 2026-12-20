@@ -1,4 +1,5 @@
 import { createEngine, monsFromSave } from './engine.js';
+import { createRealSim } from './realsim.js';
 
 const GAME_ORIGIN = 'https://pokecatch-online.app';
 const SAVE_KEY = 'pokecatch-coach-save';
@@ -23,6 +24,8 @@ let E = null;
 let MONS = [];
 let DAY = null;
 let currentTab = 'raids';
+let SIM = null; // motor real del juego (se arranca solo cuando hace falta)
+let renderToken = 0;
 
 // --------------------------------------------------------------------------------------------
 // Arranque
@@ -106,6 +109,10 @@ function useSave(save, persist) {
   SAVE = save;
   MONS = mons;
   E = createEngine(GAME, SAVE);
+  SIM?.destroy();
+  SIM = createRealSim(JSON.stringify(save));
+  ZONE_RESULTS.clear();
+  SIMSTATE = null;
   if (persist) {
     try { localStorage.setItem(SAVE_KEY, JSON.stringify(save)); } catch {}
   }
@@ -131,6 +138,7 @@ function renderTrainer() {
   $('#forget').addEventListener('click', () => {
     localStorage.removeItem(SAVE_KEY);
     SAVE = null; MONS = []; E = null;
+    SIM?.destroy(); SIM = null; ZONE_RESULTS.clear(); SIMSTATE = null;
     showOnboarding();
   });
 }
@@ -162,6 +170,7 @@ const TABS = [
   ['wb', 'Jefe mundial'],
   ['tower', 'Torre'],
   ['zones', 'Legendarios y Élite'],
+  ['sim', 'Simulador'],
   ['custom', 'Cualquier Pokémon'],
 ];
 
@@ -178,7 +187,9 @@ function renderTabs() {
 function render() {
   if (!E) return;
   const panel = $('#panel');
-  const views = { raids: viewRaids, mega: viewMega, bloc: viewBloc, wb: viewWorldBoss, tower: viewTower, zones: viewZones, custom: viewCustom };
+  const views = { raids: viewRaids, mega: viewMega, bloc: viewBloc, wb: viewWorldBoss, tower: viewTower, zones: viewZones, sim: viewSim, custom: viewCustom };
+  renderToken++;
+  SIM?.cancelAll();
   panel.innerHTML = '';
   views[currentTab](panel);
 }
@@ -228,14 +239,16 @@ const counterCols = [
 ];
 
 // Recuadro con la probabilidad de victoria (modelo de duelos del propio juego: Adventure.winChance)
-function winBox(p, caption) {
+function winBox(p, caption, { real = false, n = 0 } = {}) {
   const pct = Math.round(100 * p);
   const cls = pct >= 70 ? 'good' : pct >= 40 ? 'mid' : 'bad';
-  return `<div class="win ${cls}" title="Estimación del propio juego: simula el combate 2.000 veces como una serie de duelos.">
-    <div class="win-pct">${pct} %</div><div class="win-txt"><b>Probabilidad de victoria</b><span>${caption}</span></div></div>`;
+  const margin = real && n ? Math.round(100 * 1.96 * Math.sqrt(Math.max(p * (1 - p), 0.25 / n) / n)) : 0;
+  const title = real ? 'Combates completos simulados con el motor del propio juego.' : 'Estimación rápida y aproximada: el modelo simplificado de duelos del juego (no tiene en cuenta todo lo del combate real).';
+  return `<div class="win ${cls}${real ? ' real' : ''}" title="${title}">
+    <div class="win-pct">${pct} %${margin ? `<small>±${margin}</small>` : ''}</div><div class="win-txt"><b>${real ? 'Probabilidad de victoria real' : 'Probabilidad de victoria (aprox.)'}</b><span>${caption}</span></div></div>`;
 }
 
-const RULES_NOTE = 'Como en el juego: una sola mega por equipo y sin repetir el mismo Pokémon (especie y shiny).';
+const RULES_NOTE = 'Como en el juego: una sola mega por equipo y sin repetir el mismo Pokémon (puedes llevar la misma especie si uno es shiny y el otro no).';
 
 function counterSection(panel, foe, size, { title, tags, note, legendCap, bySpecies, kind = foe.boss ? 'static' : 'trainer', winCaption } = {}) {
   const { team, ranking } = E.teamVs(MONS, foe, size, { legendCap, bySpecies });
@@ -367,24 +380,323 @@ function viewTower(panel) {
     <p class="note">${RULES_NOTE} Las plantas de la torre sacan 3 rivales al azar de esta lista cada semana, así que el equipo busca cubrir a todos: cada rival cuenta lo que vale contra él tu mejor Pokémon del equipo.</p></div>`);
 }
 
+// --------------------------------------------------------------------------------------------
+// Legendarios y Élite + Simulador: combates reales con el motor del juego (src/realsim.js)
+
+const ZONE_RESULTS = new Map(); // `${zona}:${nivel}:${rangoMin}` -> { cands, best }
+let SIMSTATE = null;
+const TIER_ROMAN = ['I', 'II', 'III', 'IV', 'V'];
+const tierName = (t) => (t ? `Élite ${TIER_ROMAN[t - 1]}` : 'Zona legendaria');
+const zoneRules = (tier) => ({ legendCap: tier ? GAME.config.ELITE?.LEGENDS ?? 1 : Infinity });
+const regionName = (k) => GAME.regions.find((r) => r.key === k)?.name || k;
+const sortedZones = () => [...GAME.zones].sort((a, b) => GAME.regions.findIndex((r) => r.key === a.region) - GAME.regions.findIndex((r) => r.key === b.region) || a.id - b.id);
+const zoneOptions = (zid) => sortedZones().map((z) => `<option value="${z.id}" ${z.id === zid ? 'selected' : ''}>${esc(spName(z.id))} — ${esc(z.zone || '')} (${esc(regionName(z.region))})</option>`).join('');
+const tierOptions = (tier) => `<option value="0">Zona legendaria</option>${[1, 2, 3, 4, 5].map((t) => `<option value="${t}" ${t === tier ? 'selected' : ''}>${tierName(t)}</option>`).join('')}`;
+const monByUid = (uid) => MONS.find((m) => m.uid === uid);
+const teamNames = (uids) => uids.map((u) => { const m = monByUid(u); return m ? monLabel(m) : '?'; }).join(', ');
+const RANK_MAX = () => GAME.config.RANK_MAX ?? 5;
+
+class Cancelled extends Error {}
+
+// Pokémon con el rango subido a `minRank` (para "¿y si subo todos a rango X?").
+const withRank = (mons, minRank) => (minRank ? mons.map((m) => ((m.rank || 0) >= minRank ? m : { ...m, rank: minRank })) : mons);
+const ranksFor = (mons, minRank) => Object.fromEntries(minRank ? mons.filter((m) => (m.rank || 0) < minRank).map((m) => [m.uid, minRank]) : []);
+
+function greedy(rows, size, rules) {
+  const team = [];
+  for (const r of rows) {
+    if (team.length >= size) break;
+    if (E.fits(team, r.mon, rules)) team.push(r.mon);
+  }
+  return team;
+}
+
+// Equipos candidatos: el del juego (por «valor»), uno más ofensivo, uno más resistente, variantes
+// quitando a cada miembro del primero y, si existe, el equipo que tienes guardado para esa Élite.
+function zoneCandidates(z, tier, minRank) {
+  const foe = E.zoneFoe(z, tier);
+  const size = GAME.config.TEAM_SIZE;
+  const rules = zoneRules(tier);
+  const rows = withRank(MONS, minRank).map((m) => ({ mon: m, ...E.counter(m, foe) }));
+  const surv = (r) => (r.survives === Infinity ? 1e12 : r.survives);
+  const byValue = [...rows].sort((a, b) => b.value - a.value);
+  const base = greedy(byValue, size, rules);
+  const teams = [
+    base,
+    greedy([...rows].sort((a, b) => b.dmg - a.dmg || b.value - a.value), size, rules),
+    greedy([...rows].sort((a, b) => surv(b) - surv(a) || b.value - a.value), size, rules),
+    ...base.map((m) => greedy(byValue.filter((r) => r.mon.uid !== m.uid), size, rules)),
+  ];
+  const saved = (SAVE.elite?.[z.id]?.team || []).map((t) => monByUid(t.uid)).filter(Boolean);
+  if (saved.length && saved.every((m, i) => E.fits(saved.slice(0, i), m, rules))) teams.push(saved);
+  const seen = new Set();
+  return teams.map((t) => t.map((m) => m.uid)).filter((u) => {
+    const k = [...u].sort().join();
+    if (!u.length || seen.has(k)) return false;
+    seen.add(k);
+    return true;
+  });
+}
+
+async function optimizeZone(z, tier, minRank, onProgress, token) {
+  const key = `${z.id}:${tier}:${minRank}`;
+  if (ZONE_RESULTS.has(key)) return ZONE_RESULTS.get(key);
+  const cands = zoneCandidates(z, tier, minRank).map((uids) => ({ uids, wins: 0, done: 0 }));
+  const ranks = ranksFor(MONS, minRank);
+  const SCREEN = 20;
+  const FINAL = 160;
+  let total = cands.length * SCREEN + (FINAL - SCREEN);
+  let base = 0;
+  const stale = () => token !== renderToken;
+  const go = async (c, runs) => {
+    if (stale()) throw new Cancelled();
+    const r = await SIM.run({ zone: z.id, tier, uids: c.uids, ranks, runs }, (d) => (stale() ? SIM.cancelAll() : onProgress(base + d.done, total)));
+    if (r.cancelled) throw new Cancelled();
+    c.wins += r.wins;
+    c.done += r.done;
+    base += runs;
+  };
+  onProgress(0, total);
+  for (const c of cands) await go(c, SCREEN);
+  cands.sort((a, b) => b.wins / b.done - a.wins / a.done);
+  const best = cands[0];
+  const extra = best.wins ? FINAL - SCREEN : 80;
+  total = base + extra;
+  await go(best, extra);
+  const res = { cands, best, ranks };
+  ZONE_RESULTS.set(key, res);
+  return res;
+}
+
+const progressHtml = (done, total, label) => `<div class="progress"><div class="muted">${label} ${fmt(done)} / ${fmt(total)}</div><div class="bar"><i style="width:${total ? (100 * done / total).toFixed(0) : 0}%"></i></div></div>`;
+
+function simUnavailable(err) {
+  return `<p class="warn">No he podido arrancar el motor del juego para simular combates reales: ${esc(err.message)}</p>`;
+}
+
 function viewZones(panel) {
-  const zones = [...GAME.zones].sort((a, b) => GAME.regions.findIndex((r) => r.key === a.region) - GAME.regions.findIndex((r) => r.key === b.region) || a.id - b.id);
-  const eliteDone = SAVE.elite || {};
-  const zid = panel.dataset.zone ? +panel.dataset.zone : (+Object.keys(eliteDone)[0] || zones[0].id);
+  const zones = sortedZones();
+  const zid = panel.dataset.zone ? +panel.dataset.zone : (+Object.keys(SAVE.elite || {})[0] || zones[0].id);
   const tier = panel.dataset.tier ? +panel.dataset.tier : 0;
   panel.insertAdjacentHTML('beforeend', `<div class="controls">
-    <label>Legendario<select id="zone">${zones.map((z) => `<option value="${z.id}" ${z.id === zid ? 'selected' : ''}>${esc(spName(z.id))} — ${esc(z.zone || '')} (${esc(GAME.regions.find((r) => r.key === z.region)?.name || z.region)})</option>`).join('')}</select></label>
-    <label>Dificultad<select id="tier"><option value="0">Zona legendaria</option>${[1, 2, 3, 4, 5].map((t) => `<option value="${t}" ${t === tier ? 'selected' : ''}>Élite ${['I', 'II', 'III', 'IV', 'V'][t - 1]}</option>`).join('')}</select></label>
+    <label>Legendario<select id="zone">${zoneOptions(zid)}</select></label>
+    <label>Dificultad<select id="tier">${tierOptions(tier)}</select></label>
   </div>`);
   $('#zone').addEventListener('change', (e) => { panel.dataset.zone = e.target.value; render(); });
   $('#tier').addEventListener('change', (e) => { panel.dataset.tier = e.target.value; render(); });
   const z = zones.find((x) => x.id === zid);
   const foe = E.zoneFoe(z, tier);
-  const cap = tier ? GAME.config.ELITE?.LEGENDS ?? 1 : Infinity;
-  counterSection(panel, foe, GAME.config.TEAM_SIZE, {
-    title: tier ? `Élite ${['I', 'II', 'III', 'IV', 'V'][tier - 1]}` : 'Zona legendaria', tags: ['Jefe', z.burst ? `Ráfaga: ${moveName(z.burst)}` : ''].filter(Boolean),
-    legendCap: cap, bySpecies: !!tier,
-    note: tier ? `En la Élite solo puedes llevar ${cap} legendario${cap === 1 ? '' : 's'} y no puedes repetir especie (aunque uno sea shiny); el equipo ya lo respeta.` : '',
+  const cap = zoneRules(tier).legendCap;
+  panel.insertAdjacentHTML('beforeend', foeCard(foe.id, {
+    level: foe.level, title: tierName(tier), tags: ['Jefe', z.burst ? `Ráfaga: ${moveName(z.burst)}` : ''].filter(Boolean),
+    note: tier ? `En la Élite solo puedes llevar ${cap} legendario y una mega; la misma especie sí puede repetirse si una es shiny.` : '',
+  }) + '<div class="card" id="zone-team"></div>');
+  const box = $('#zone-team');
+  const token = renderToken;
+  const show = (uids, head) => {
+    const rows = uids.map((u) => monByUid(u)).filter(Boolean).map((m) => ({ mon: m, ...E.counter(m, foe) }));
+    box.innerHTML = `<div class="team-head"><h3>Tu mejor equipo (${rows.length})</h3>${head}</div>${counterCards(rows, foe)}`;
+  };
+  const first = zoneCandidates(z, tier, 0)[0];
+  show(first, progressHtml(0, 1, 'Preparando el motor del juego…'));
+  SIM.ready()
+    .then(() => optimizeZone(z, tier, 0, (d, t) => {
+      if (token !== renderToken) return;
+      const bar = box.querySelector('.progress');
+      if (bar) bar.outerHTML = progressHtml(d, t, 'Simulando combates reales…');
+    }, token))
+    .then((res) => {
+      if (token !== renderToken) return;
+      const { best, cands } = res;
+      const savedKey = (SAVE.elite?.[z.id]?.team || []).map((t) => t.uid).sort().join();
+      show(best.uids, winBox(best.wins / best.done, `${fmt(best.wins)} victorias en ${fmt(best.done)} combates simulados con el motor del juego`, { real: true, n: best.done }));
+      box.insertAdjacentHTML('beforeend', `
+        <div class="actions"><button class="primary" id="to-sim">Abrir en el simulador</button></div>
+        ${best.wins === 0 ? `<p class="warn">Ninguno de los equipos probados gana este combate. Prueba en el simulador qué pasa si subes de rango a tus Pokémon.</p>` : ''}
+        <details class="more"><summary>Equipos probados (${cands.length})</summary><div class="table-wrap"><table>
+          <thead><tr><th>Equipo</th><th class="num">Victorias</th><th class="num">%</th></tr></thead>
+          <tbody>${cands.map((c) => `<tr><td>${teamNames(c.uids)}${[...c.uids].sort().join() === savedKey ? ' <span class="tag">tu equipo guardado</span>' : ''}</td><td class="num">${c.wins} / ${c.done}</td><td class="num">${fmt(100 * c.wins / c.done)} %</td></tr>`).join('')}</tbody>
+        </table></div></details>
+        <p class="note">${RULES_NOTE} Primero simulo 20 combates con cada equipo candidato y luego repito muchos más con el mejor. El «±» es el margen de error de la simulación.</p>`);
+      $('#to-sim').addEventListener('click', () => openInSim(z.id, tier, best.uids));
+    })
+    .catch((err) => {
+      if (err instanceof Cancelled || token !== renderToken) return;
+      const p = E.winChance(first.map(monByUid), [foe], { kind: 'static', levelCap: foe.level });
+      show(first, winBox(p, 'estimación aproximada, puede ser demasiado optimista'));
+      box.insertAdjacentHTML('beforeend', simUnavailable(err));
+    });
+}
+
+function openInSim(zone, tier, uids) {
+  SIMSTATE = { ...defaultSimState(), zone, tier, slots: uids.map((uid) => ({ uid, rank: null })) };
+  currentTab = 'sim';
+  renderTabs();
+  render();
+}
+
+// --- Simulador ---
+
+let MON_INDEX = null; // { labels: Map(etiqueta -> mon), labelOf: Map(uid -> etiqueta), options }
+function monIndex() {
+  if (MON_INDEX && MON_INDEX.mons === MONS) return MON_INDEX;
+  const sorted = [...MONS].sort((a, b) => spName(a.id).localeCompare(spName(b.id), 'es') || (b.shiny ? 1 : 0) - (a.shiny ? 1 : 0) || b.level - a.level || (b.rank || 0) - (a.rank || 0));
+  const labels = new Map();
+  const labelOf = new Map();
+  for (const m of sorted) {
+    let l = `${spName(m.id)}${m.shiny ? ' ★' : ''} · Nv. ${m.level}${m.rank ? ` · R${m.rank}` : ''}`;
+    for (let n = 2; labels.has(l); n++) l = l.replace(/ \(\d+\)$/, '') + ` (${n})`;
+    labels.set(l, m);
+    labelOf.set(m.uid, l);
+  }
+  MON_INDEX = { mons: MONS, labels, labelOf, options: [...labels.keys()].map((l) => `<option value="${esc(l)}"></option>`).join('') };
+  return MON_INDEX;
+}
+
+function defaultSimState() {
+  const zones = sortedZones();
+  return { zone: +Object.keys(SAVE.elite || {})[0] || zones[0].id, tier: 1, minRank: 0, runs: 100, slots: [], result: null };
+}
+
+const effRank = (slot, st) => {
+  const m = monByUid(slot.uid);
+  return slot.rank ?? Math.max(m?.rank || 0, st.minRank);
+};
+
+function simProblems(st) {
+  const out = [];
+  const team = [];
+  const rules = zoneRules(st.tier);
+  st.slots.forEach((s, i) => {
+    const m = monByUid(s.uid);
+    if (!m) return out.push(`Hueco ${i + 1}: elige un Pokémon de la lista.`);
+    if (team.some((t) => t.uid === m.uid)) return out.push(`${spName(m.id)} está repetido (es el mismo Pokémon).`);
+    if (!E.fits(team, m, rules)) {
+      const isMega = (x) => GAME.species[x.id]?.mega != null;
+      if (isMega(m) && team.some(isMega)) out.push(`Solo puede haber una mega por equipo (${spName(m.id)}).`);
+      else if (E.isLegend(m.id) && st.tier) out.push(`En la Élite solo puedes llevar ${rules.legendCap} legendario (${spName(m.id)}).`);
+      else out.push(`${spName(m.id)} no puede ir en el mismo equipo (misma especie y mismo shiny, o el juego no lo permite).`);
+    }
+    team.push(m);
+  });
+  if (!st.slots.length) out.push('Añade al menos un Pokémon.');
+  return out;
+}
+
+function viewSim(panel) {
+  SIMSTATE ||= defaultSimState();
+  const st = SIMSTATE;
+  const idx = monIndex();
+  const z = sortedZones().find((x) => x.id === st.zone) || sortedZones()[0];
+  const foe = E.zoneFoe(z, st.tier);
+  const size = GAME.config.TEAM_SIZE;
+  const rmax = RANK_MAX();
+  const problems = simProblems(st);
+  const reset = () => { st.result = null; render(); };
+
+  panel.insertAdjacentHTML('beforeend', `<div class="card intro"><p>Elige un combate y un equipo, ajusta el rango de cada Pokémon hasta donde podrías subirlo y simula. Cada combate se juega entero con el motor del propio juego, dentro de tu navegador.</p></div>
+    <div class="controls">
+      <label>Legendario<select id="s-zone">${zoneOptions(z.id)}</select></label>
+      <label>Dificultad<select id="s-tier">${tierOptions(st.tier)}</select></label>
+      <label>Rango hasta el que puedes subir<select id="s-minrank"><option value="0">El que tienen ahora</option>${Array.from({ length: rmax }, (_, i) => i + 1).map((r) => `<option value="${r}" ${r === st.minRank ? 'selected' : ''}>Todos al menos a rango ${r}</option>`).join('')}</select></label>
+    </div>
+    ${foeCard(foe.id, { level: foe.level, title: tierName(st.tier), tags: ['Jefe'] })}
+    <div class="card"><div class="team-head"><h3>Equipo</h3><div class="actions">
+      <button id="s-suggest">Sugerir equipo</button>
+      <button class="link" id="s-clear">Vaciar</button>
+    </div></div>
+    <div id="s-suggest-progress"></div>
+    <datalist id="s-mons">${idx.options}</datalist>
+    <div class="table-wrap"><table class="sim-team">
+      <thead><tr><th>#</th><th>Pokémon</th><th>Tipos</th><th>Rango para simular</th><th></th></tr></thead>
+      <tbody>${Array.from({ length: size }, (_, i) => {
+        const s = st.slots[i];
+        const m = s && monByUid(s.uid);
+        const cur = m?.rank || 0;
+        const eff = s ? effRank(s, st) : 0;
+        return `<tr data-i="${i}">
+          <td>${i + 1}</td>
+          <td><input class="s-mon" list="s-mons" placeholder="Escribe para buscar…" value="${m ? esc(idx.labelOf.get(m.uid)) : ''}" autocomplete="off"></td>
+          <td>${m ? typesOf(m.id) : ''}</td>
+          <td>${m ? `<select class="s-rank">${Array.from({ length: rmax + 1 }, (_, r) => `<option value="${r}" ${r === eff ? 'selected' : ''}>${r === cur ? `${r} (actual)` : r}</option>`).join('')}</select>` : ''}</td>
+          <td>${m ? '<button class="link s-del" title="Quitar">✕</button>' : ''}</td>
+        </tr>`;
+      }).join('')}</tbody>
+    </table></div>
+    ${problems.length && st.slots.length ? `<ul class="warn">${problems.map((p) => `<li>${esc(p)}</li>`).join('')}</ul>` : ''}
+    <div class="controls sim-run">
+      <label>Combates<select id="s-runs">${[50, 100, 200, 500].map((n) => `<option ${n === st.runs ? 'selected' : ''}>${n}</option>`).join('')}</select></label>
+      <button class="primary" id="s-go" ${problems.length ? 'disabled' : ''}>Simular</button>
+    </div>
+    <div id="s-result"></div>
+    <p class="note">${RULES_NOTE}${st.tier ? ` En la Élite, cada rango por encima del nivel de Élite (${TIER_ROMAN[st.tier - 1]}) solo cuenta un ${fmt(100 * (GAME.config.ELITE?.OVER ?? 0.1))} %, como en el juego.` : ''} El orden importa: el primero es el que empieza el combate.</p>
+    </div>`);
+
+  $('#s-zone').addEventListener('change', (e) => { st.zone = +e.target.value; reset(); });
+  $('#s-tier').addEventListener('change', (e) => { st.tier = +e.target.value; reset(); });
+  $('#s-minrank').addEventListener('change', (e) => { st.minRank = +e.target.value; st.slots.forEach((s) => { s.rank = null; }); reset(); });
+  $('#s-runs').addEventListener('change', (e) => { st.runs = +e.target.value; });
+  $('#s-clear').addEventListener('click', () => { st.slots = []; reset(); });
+  panel.querySelectorAll('tr[data-i]').forEach((tr) => {
+    const i = +tr.dataset.i;
+    tr.querySelector('.s-mon').addEventListener('change', (e) => {
+      const m = idx.labels.get(e.target.value);
+      if (!m) { e.target.classList.add('bad'); return; }
+      if (i < st.slots.length) st.slots[i] = { uid: m.uid, rank: null };
+      else st.slots.push({ uid: m.uid, rank: null });
+      reset();
+    });
+    tr.querySelector('.s-rank')?.addEventListener('change', (e) => { st.slots[i].rank = +e.target.value; reset(); });
+    tr.querySelector('.s-del')?.addEventListener('click', () => { st.slots.splice(i, 1); reset(); });
+  });
+
+  const token = renderToken;
+  const resultBox = $('#s-result');
+  const showResult = () => {
+    const r = st.result;
+    if (!r) return;
+    resultBox.innerHTML = r.error ? simUnavailable({ message: r.error })
+      : `<div class="team-head">${winBox(r.wins / r.done, `${fmt(r.wins)} victorias en ${fmt(r.done)} combates simulados con el motor del juego`, { real: true, n: r.done })}</div>`;
+  };
+  showResult();
+
+  $('#s-suggest').addEventListener('click', async (e) => {
+    e.target.disabled = true;
+    const box = $('#s-suggest-progress');
+    box.innerHTML = progressHtml(0, 1, 'Preparando el motor del juego…');
+    try {
+      await SIM.ready();
+      const res = await optimizeZone(z, st.tier, st.minRank, (d, t) => { box.innerHTML = progressHtml(d, t, 'Probando equipos…'); }, token);
+      if (token !== renderToken) return;
+      st.slots = res.best.uids.map((uid) => ({ uid, rank: null }));
+      st.result = { wins: res.best.wins, done: res.best.done };
+      render();
+    } catch (err) {
+      if (err instanceof Cancelled || token !== renderToken) return;
+      box.innerHTML = simUnavailable(err);
+      e.target.disabled = false;
+    }
+  });
+
+  $('#s-go').addEventListener('click', async (e) => {
+    e.target.disabled = true;
+    resultBox.innerHTML = progressHtml(0, 1, 'Preparando el motor del juego…');
+    const ranks = Object.fromEntries(st.slots.map((s) => [s.uid, effRank(s, st)]));
+    try {
+      await SIM.ready();
+      if (token !== renderToken) return;
+      const r = await SIM.run({ zone: z.id, tier: st.tier, uids: st.slots.map((s) => s.uid), ranks, runs: st.runs }, (d) => {
+        if (token !== renderToken) SIM.cancelAll();
+        else resultBox.innerHTML = progressHtml(d.done, st.runs, 'Simulando combates…');
+      });
+      if (r.cancelled || token !== renderToken) return;
+      st.result = { wins: r.wins, done: r.done };
+    } catch (err) {
+      if (token !== renderToken) return;
+      st.result = { error: err.message };
+    }
+    showResult();
+    e.target.disabled = false;
   });
 }
 
