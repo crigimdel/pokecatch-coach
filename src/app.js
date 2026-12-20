@@ -443,8 +443,8 @@ async function optimizeZone(z, tier, minRank, onProgress, token) {
   if (ZONE_RESULTS.has(key)) return ZONE_RESULTS.get(key);
   const cands = zoneCandidates(z, tier, minRank).map((uids) => ({ uids, wins: 0, done: 0 }));
   const ranks = ranksFor(MONS, minRank);
-  const SCREEN = 20;
-  const FINAL = 160;
+  const SCREEN = 30;
+  const FINAL = 300;
   let total = cands.length * SCREEN + (FINAL - SCREEN);
   let base = 0;
   const stale = () => token !== renderToken;
@@ -460,7 +460,7 @@ async function optimizeZone(z, tier, minRank, onProgress, token) {
   for (const c of cands) await go(c, SCREEN);
   cands.sort((a, b) => b.wins / b.done - a.wins / a.done);
   const best = cands[0];
-  const extra = best.wins ? FINAL - SCREEN : 80;
+  const extra = best.wins ? FINAL - SCREEN : 120;
   total = base + extra;
   await go(best, extra);
   const res = { cands, best, ranks };
@@ -517,7 +517,7 @@ function viewZones(panel) {
           <thead><tr><th>Equipo</th><th class="num">Victorias</th><th class="num">%</th></tr></thead>
           <tbody>${cands.map((c) => `<tr><td>${teamNames(c.uids)}${[...c.uids].sort().join() === savedKey ? ' <span class="tag">tu equipo guardado</span>' : ''}</td><td class="num">${c.wins} / ${c.done}</td><td class="num">${fmt(100 * c.wins / c.done)} %</td></tr>`).join('')}</tbody>
         </table></div></details>
-        <p class="note">${RULES_NOTE} Primero simulo 20 combates con cada equipo candidato y luego repito muchos más con el mejor. El «±» es el margen de error de la simulación.</p>`);
+        <p class="note">${RULES_NOTE} Primero simulo 30 combates con cada equipo candidato y luego repito muchos más con el mejor. El «±» es el margen de error de la simulación.</p>`);
       $('#to-sim').addEventListener('click', () => openInSim(z.id, tier, best.uids));
     })
     .catch((err) => {

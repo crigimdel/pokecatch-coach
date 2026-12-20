@@ -58,6 +58,7 @@ Para estas pestañas el Coach no estima: ejecuta **el propio código del juego**
 - El juego corre en `sim.html`, un iframe con `sandbox="allow-scripts"` (origen opaco) y una CSP que **bloquea toda la red**: no puede hablar con su servidor, ni ver tu sesión, ni guardar nada. Recibe una copia de tu partida en memoria.
 - Al bundle se le aplican tres retoques mínimos (exponer su espacio de nombres y dejar empezar cualquier zona o nivel de Élite aunque no lo tengas desbloqueado). Si el juego cambia y no encajan, el Coach lo dice y vuelve a la estimación.
 - Comprobado contra la página real del juego: el mismo equipo contra Giratina Élite I gana el 90 % en el juego (135/150) y el 92 % en el Coach (183/200).
+- Es rápido: unos 8–10 ms por combate. Probar todos los equipos candidatos de una zona lleva unos 5–8 s.
 
 Las demás pestañas usan la estimación rápida del modelo de duelos del juego, que es más optimista.
 
