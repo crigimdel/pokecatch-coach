@@ -15,7 +15,7 @@ Proyecto de fans, sin relación con PokeCatch Online ni con The Pokémon Company
 
 ## Cómo se usa
 
-1. Abre la web del Coach y arrastra el botón **📥 PokeCatch Coach** a la barra de marcadores.
+1. Abre la web del Coach y arrastra el botón **PokeCatch Coach** a la barra de marcadores.
 2. Entra en el juego, inicia sesión y espera a que cargue tu partida.
 3. Pulsa el marcador: se abre el Coach con tu partida cargada.
 
