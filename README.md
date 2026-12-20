@@ -19,12 +19,14 @@ Proyecto de fans, sin relación con PokeCatch Online ni con The Pokémon Company
 2. Entra en el juego, inicia sesión y espera a que cargue tu partida.
 3. Pulsa el marcador: se abre el Coach con tu partida cargada.
 
+En el móvil (Chrome para Android) no hay barra de marcadores: la web explica cómo crear el marcador copiando su código, y se usa escribiendo su nombre en la barra de direcciones y tocándolo en las sugerencias. Hay que abrir el juego en el navegador, no en la app instalada.
+
 También se puede subir el archivo de la partida a mano (la web explica cómo exportarlo).
 
 ### Privacidad
 
 - No hay servidor: tu partida se procesa **solo en tu navegador** y se guarda en su almacenamiento local para que no tengas que cargarla cada vez. El botón «Olvidar partida» la borra.
-- No se pide ninguna contraseña ni token. El marcador lee la copia de la partida que el juego guarda en tu navegador (`localStorage['gachamon-save-v1']`) y se la pasa al Coach con `postMessage`, que solo acepta mensajes del origen `https://pokecatch-online.app`.
+- No se pide ninguna contraseña ni token. El marcador lee la copia de la partida que el juego guarda en tu navegador (`localStorage['gachamon-save-v1']`), la comprime y abre el Coach en la misma pestaña con la partida en el fragmento de la dirección (`#partida=…`). El fragmento nunca se envía a ningún servidor y el Coach lo borra de la dirección en cuanto lo lee. Así funciona también en el móvil, donde Chrome congela las pestañas en segundo plano.
 - Peticiones externas: el archivo diario público del juego (jefes de raid, mega-raid y bloque) y, solo si usas los combates reales, el código del juego (ver abajo).
 
 ¿Por qué no hay un botón de «iniciar sesión con tu cuenta del juego»? El inicio de sesión del juego (Google o Discord a través de Supabase) solo devuelve al jugador a las direcciones que autoriza su desarrollador, y manejar los tokens de sesión de otros jugadores sería un riesgo para sus cuentas. El marcador consigue lo mismo sin tocar credenciales.

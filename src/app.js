@@ -42,6 +42,16 @@ async function boot() {
     return;
   }
   $('#boot').hidden = true;
+  if (location.hash.startsWith(PARTIDA)) {
+    try {
+      useSave(await saveFromHash(), true);
+      return;
+    } catch (err) {
+      showOnboarding();
+      loadError('La partida recibida no es válida: ' + err.message);
+      return;
+    }
+  }
   const stored = localStorage.getItem(SAVE_KEY);
   if (stored) {
     try { useSave(JSON.parse(stored), false); return; } catch { localStorage.removeItem(SAVE_KEY); }
@@ -58,14 +68,54 @@ function showOnboarding() {
 // --------------------------------------------------------------------------------------------
 // Carga de la partida: marcador (postMessage desde el juego) o archivo
 
+// El marcador: en la página del juego lee la partida, la comprime (gzip) y abre el Coach en la
+// MISMA pestaña con la partida en el fragmento de la dirección (#partida=...). El fragmento no se
+// envía a ningún servidor y el Coach lo borra en cuanto lo lee. Funciona igual en el móvil, donde
+// Chrome congela las pestañas en segundo plano y no sirve pasar mensajes entre pestañas.
+const PARTIDA = '#partida=';
+function bookmarkletCode(coach) {
+  return `(async()=>{var C=${JSON.stringify(coach)};if(location.hostname!=='pokecatch-online.app'){alert('Abre primero pokecatch-online.app y usa este marcador allí.');return}`
+    + `var s=localStorage.getItem('gachamon-save-v1');if(!s){alert('No encuentro tu partida en este navegador: inicia sesión en el juego y espera a que cargue.');return}`
+    + `try{var b=new Uint8Array(await new Response(new Blob([s]).stream().pipeThrough(new CompressionStream('gzip'))).arrayBuffer()),t='';for(var i=0;i<b.length;i+=32768)t+=String.fromCharCode.apply(null,b.subarray(i,i+32768));`
+    + `location.href=C+'${PARTIDA}'+btoa(t).replace(/\\+/g,'-').replace(/\\//g,'_').replace(/=+$/,'')}catch(e){alert('No he podido preparar tu partida: '+e.message)}})()`;
+}
+
+const isTouch = () => matchMedia('(pointer: coarse)').matches || navigator.maxTouchPoints > 0;
+
 function setupBookmarklet() {
   const coach = location.href.split('#')[0];
-  const code = `(()=>{var C=${JSON.stringify(coach)};if(location.hostname!=='pokecatch-online.app'){alert('Abre primero pokecatch-online.app y pulsa este marcador allí.');return}`
-    + `var s=localStorage.getItem('gachamon-save-v1');if(!s){alert('No encuentro tu partida en este navegador: inicia sesión en el juego y espera a que cargue.');return}`
-    + `var w=window.open(C+'#desde-juego','pokecatch-coach'),o=new URL(C).origin,f=function(e){if(e.source===w&&e.data==='${MSG_READY}'){w.postMessage({tipo:'${MSG_SAVE}',save:s},o);removeEventListener('message',f)}};addEventListener('message',f)})()`;
+  const url = 'javascript:' + encodeURIComponent(bookmarkletCode(coach));
   const a = $('#bookmarklet');
-  a.href = 'javascript:' + encodeURIComponent(code);
-  a.addEventListener('click', (e) => { e.preventDefault(); alert('Arrastra este botón a tu barra de marcadores y púlsalo estando en el juego.'); });
+  a.href = url;
+  a.addEventListener('click', (e) => {
+    e.preventDefault();
+    if (isTouch()) $('#mobile-steps').open = true;
+    else alert('Arrastra este botón a tu barra de marcadores y púlsalo estando en el juego.');
+  });
+  $('#copy-bookmarklet').addEventListener('click', async () => {
+    const out = $('#copy-status');
+    try {
+      await navigator.clipboard.writeText(url);
+      out.textContent = '¡Copiado! Ahora sigue los pasos de abajo.';
+    } catch {
+      const ta = $('#bookmarklet-text');
+      ta.hidden = false;
+      ta.value = url;
+      ta.select();
+      out.textContent = 'No he podido copiarlo solo: copia el texto seleccionado.';
+    }
+  });
+}
+
+// Partida que llega en la dirección (#partida=...), puesta por el marcador.
+async function saveFromHash() {
+  if (!location.hash.startsWith(PARTIDA)) return null;
+  const b64 = location.hash.slice(PARTIDA.length).replace(/-/g, '+').replace(/_/g, '/');
+  history.replaceState(null, '', location.pathname + location.search);
+  const bin = atob(b64 + '='.repeat((4 - (b64.length % 4)) % 4));
+  const bytes = Uint8Array.from(bin, (c) => c.charCodeAt(0));
+  const text = await new Response(new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip'))).text();
+  return JSON.parse(text);
 }
 
 function listenForGame() {

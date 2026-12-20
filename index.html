@@ -21,13 +21,23 @@
       <h2>Carga tu partida en un clic</h2>
       <ol class="steps">
         <li>
-          <strong>Arrastra este botón a tu barra de marcadores</strong> (si no la ves: <kbd>Ctrl</kbd>+<kbd>Mayús</kbd>+<kbd>B</kbd>, o <kbd>⌘</kbd>+<kbd>Mayús</kbd>+<kbd>B</kbd> en Mac):
+          <strong>En el ordenador:</strong> arrastra este botón a tu barra de marcadores (si no la ves: <kbd>Ctrl</kbd>+<kbd>Mayús</kbd>+<kbd>B</kbd>, o <kbd>⌘</kbd>+<kbd>Mayús</kbd>+<kbd>B</kbd> en Mac):
           <p><a id="bookmarklet" class="bookmarklet" href="#">📥 PokeCatch Coach</a></p>
+          <details class="alt" id="mobile-steps">
+            <summary><strong>En el móvil (Chrome para Android)</strong></summary>
+            <ol>
+              <li><button id="copy-bookmarklet" class="primary">Copiar el código del marcador</button> <span id="copy-status" class="muted"></span>
+                <textarea id="bookmarklet-text" rows="3" hidden readonly></textarea></li>
+              <li>Guarda cualquier página como marcador (menú <b>⋮</b> → estrella ☆) y luego edítalo (menú <b>⋮</b> → <em>Marcadores</em> → mantén pulsado el marcador → <em>Editar</em>).</li>
+              <li>Ponle de nombre <b>PokeCatch Coach</b> y en la dirección (URL) borra lo que haya y <b>pega</b> el código copiado. Guarda.</li>
+            </ol>
+            <p class="muted">Si usas Chrome con tu cuenta sincronizada, el marcador que crees en el ordenador también te aparecerá en el móvil.</p>
+          </details>
         </li>
-        <li>Abre <a href="https://pokecatch-online.app/" target="_blank" rel="noopener">pokecatch-online.app</a>, inicia sesión y espera a que cargue tu partida.</li>
-        <li>Pulsa el marcador <strong>📥 PokeCatch Coach</strong>: se abrirá esta página con tu partida cargada.</li>
+        <li>Abre <a href="https://pokecatch-online.app/" target="_blank" rel="noopener">pokecatch-online.app</a> <b>en el navegador</b> (no en la app), inicia sesión y espera a que cargue tu partida.</li>
+        <li>Usa el marcador: en el ordenador, púlsalo en la barra de marcadores; <b>en el móvil, toca la barra de direcciones, escribe «PokeCatch Coach» y toca el marcador (el de la estrella) en las sugerencias</b>. Esta página se abrirá en esa misma pestaña con tu partida cargada.</li>
       </ol>
-      <p class="muted">Tu partida solo se procesa en tu navegador: no se envía a ningún servidor ni se pide ninguna contraseña. El marcador lee la copia que el juego guarda en tu navegador y se la pasa a esta página.</p>
+      <p class="muted">Tu partida solo se procesa en tu navegador: no se envía a ningún servidor ni se pide ninguna contraseña. El marcador lee la copia que el juego guarda en tu navegador y se la pasa a esta página dentro de la dirección (en la parte que nunca se envía a ningún servidor).</p>
       <details class="alt">
         <summary>¿Prefieres subir el archivo?</summary>
         <p>En el juego, abre la consola (<kbd>F12</kbd> → <em>Console</em>), pega esto y pulsa Intro:</p>
