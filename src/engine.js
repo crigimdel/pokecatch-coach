@@ -156,31 +156,42 @@ export function createEngine(game, save = null) {
     return { value, move: out.move, dmg: out.dmg, foeMove: back.move, foeDmg: incoming, hp, survives: incoming > 0 ? hp / incoming : Infinity, level: me.level };
   }
 
-  // --- Selección de equipo ----------------------------------------------------------------
-  // Un solo rival: Adventure.counterTeam (voraz por suma de valor, con tope de legendarios).
-  function teamVs(mons, foe, size, { legendCap = Infinity } = {}) {
+  // --- Reglas de equipo ----------------------------------------------------------------------
+  // Game.beingOf: cada Pokémon cuenta como "especie + shiny"; todas las megas comparten la misma
+  // clave ("Une seule Méga par équipe"). En la Élite manda Game.speciesOf (shiny o no, misma especie).
+  const beingOf = (m) => sp(m.id)?.b ?? (m.shiny ? 'shiny:' : 'mon:') + m.id;
+  const speciesOf = (m) => sp(m.id)?.b ?? 'sp:' + m.id;
+  const isMega = (m) => sp(m.id)?.mega != null;
+  const apart = (x, y) => (C.TEAM_APART || []).some(([a, list]) => (x.id === a && list.includes(y.id)) || (y.id === a && list.includes(x.id)));
+  // ¿Puede entrar `m` en un equipo que ya tiene `team`?
+  function fits(team, m, { legendCap = Infinity, bySpecies = false } = {}) {
+    const key = bySpecies ? speciesOf : beingOf;
+    const k = key(m);
+    if (team.some((t) => key(t) === k || apart(t, m))) return false;
+    if (isMega(m) && team.some(isMega)) return false;
+    if (isLegend(m.id) && team.filter((t) => isLegend(t.id)).length >= legendCap) return false;
+    return true;
+  }
+
+  // Un solo rival: Adventure.counterTeam (voraz por valor) con las reglas de equipo.
+  function teamVs(mons, foe, size, rules = {}) {
     const rows = mons.map((m) => ({ mon: m, ...counter(m, foe) })).sort((a, b) => b.value - a.value);
     const team = [];
-    let legends = 0;
     for (const r of rows) {
       if (team.length >= size) break;
-      const leg = isLegend(r.mon.id);
-      if (leg && legends >= legendCap) continue;
-      team.push(r);
-      if (leg) legends++;
+      if (fits(team.map((t) => t.mon), r.mon, rules)) team.push(r);
     }
     return { team, ranking: rows };
   }
 
-  // Varios rivales (torre, entrenadores): voraz por cobertura. Cada rival cuenta lo que vale
-  // contra él el mejor miembro del equipo (normalizado), más un poco de valor medio.
-  function teamVsMany(mons, foes, size, { legendCap = Infinity } = {}) {
+  // Varios rivales (torre): voraz por cobertura. Cada rival cuenta lo que vale contra él el mejor
+  // miembro del equipo (normalizado), más un poco de valor medio.
+  function teamVsMany(mons, foes, size, rules = {}) {
     const grid = mons.map((m) => foes.map((f) => counter(m, f)));
     const bestPer = foes.map((_, j) => Math.max(1e-9, ...grid.map((row) => row[j].value)));
     const norm = grid.map((row) => row.map((c, j) => c.value / bestPer[j]));
     const avg = norm.map((row) => row.reduce((a, b) => a + b, 0) / foes.length);
     const chosen = [];
-    let legends = 0;
     const score = (idxs) => {
       let s = 0;
       for (let j = 0; j < foes.length; j++) s += Math.max(0, ...idxs.map((i) => norm[i][j]));
@@ -188,20 +199,65 @@ export function createEngine(game, save = null) {
     };
     while (chosen.length < size && chosen.length < mons.length) {
       let bi = -1, bs = -Infinity;
+      const cur = chosen.map((i) => mons[i]);
       for (let i = 0; i < mons.length; i++) {
-        if (chosen.includes(i)) continue;
-        if (isLegend(mons[i].id) && legends >= legendCap) continue;
+        if (chosen.includes(i) || !fits(cur, mons[i], rules)) continue;
         const s = score([...chosen, i]);
         if (s > bs) { bs = s; bi = i; }
       }
       if (bi < 0) break;
       chosen.push(bi);
-      if (isLegend(mons[bi].id)) legends++;
     }
     const covers = (i) => foes.map((f, j) => ({ foe: f, ...grid[i][j], norm: norm[i][j] }));
     const team = chosen.map((i) => ({ mon: mons[i], avg: avg[i], vs: covers(i) }));
     const ranking = mons.map((m, i) => ({ mon: m, avg: avg[i] })).sort((a, b) => b.avg - a.avg);
     return { team, ranking };
+  }
+
+  // --- Probabilidad de victoria (Adventure.winChance) -----------------------------------------
+  // El juego estima un combate como una serie de duelos entre los Pokémon de delante: gana cada
+  // duelo con probabilidad sigmoide(diferencia de "fuerza") y el ganador queda tocado.
+  const TP = C.TYPE_POWER;
+  const statSum = (m) => { const s = statsOf(m); return s.hp + s.atk + s.def + s.spa + s.spd + s.spe; };
+  function typeEdge(a, b) { // Adventure.bo
+    const at = sp(a.id).t, bt = sp(b.id).t;
+    const k = bestMoveAgainst(a, bt);
+    const off = k ? rawEff(MV[k].t, bt) : 1;
+    const def = Math.max(...bt.map((t) => rawEff(t, at)));
+    return (off === 0 ? TP.immune : off > 1 ? TP.strong : off < 1 ? TP.weak : 0) + (def > 1 ? TP.exposed : def < 1 ? TP.resists : 0);
+  }
+  const strength = (x) => (x - 35) / 9.4; // Adventure.Dn
+  // Generador pseudoaleatorio con semilla: el mismo equipo da siempre el mismo porcentaje.
+  function rng(seed) {
+    let a = seed >>> 0;
+    return () => { a = (a + 0x6d2b79f5) >>> 0; let t = a; t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
+  }
+  function winChance(team, foes, { kind = 'trainer', field = 1, foePower = 1, runs = 2000, seed = 1, levelCap = null } = {}) {
+    const mine = team.map((m) => (levelCap ? { ...m, level: Math.min(m.level, levelCap) } : m));
+    const sumMine = mine.map(statSum), sumFoe = foes.map(statSum);
+    const edgeAB = mine.map((m) => foes.map((f) => typeEdge(m, f)));
+    const edgeBA = foes.map((f) => mine.map((m) => typeEdge(f, m)));
+    const speMine = mine.map((m) => statsOf(m).spe), speFoe = foes.map((f) => statsOf(f).spe);
+    const edge = (C.ENCOUNTER_EDGE[kind] || 0) * (kind === 'gym' ? Math.min(1, foes.length / C.TEAM_SIZE) : 1);
+    // la(): fuerza media de un lado frente al otro
+    const la = (side, other, sums, edges, mult) => side.reduce((acc, u) => acc
+      + strength(sums[u.i] * mult * (0.5 + 0.5 * u.h)) + other.reduce((s, o) => s + edges[u.i][o.i], 0) / other.length, 0) / side.length;
+    const avgSpe = (side, spe) => side.reduce((a, u) => a + spe[u.i], 0) / side.length;
+    const wear = (a, aSpe, b, bSpe) => Math.min(C.SPEED_WEAR[1], Math.max(C.SPEED_WEAR[0], Math.sqrt(avgSpe(b, bSpe) / avgSpe(a, aSpe))));
+    const rand = rng(seed);
+    let wins = 0;
+    for (let r = 0; r < runs; r++) {
+      const A = mine.map((_, i) => ({ i, h: 1 })), B = foes.map((_, i) => ({ i, h: 1 }));
+      while (A.length && B.length) {
+        const a = A.slice(0, field), b = B.slice(0, field);
+        const d = la(a, b, sumMine, edgeAB, 1) - la(b, a, sumFoe, edgeBA, foePower) + edge;
+        const p = 1 / (1 + Math.exp(-d / C.POWER_SLOPE));
+        if (rand() < p) { const w = wear(a, speMine, b, speFoe); a.forEach((u) => { u.h *= 1 - (1 - p) * w; }); B.shift(); }
+        else { const w = wear(b, speFoe, a, speMine); b.forEach((u) => { u.h *= 1 - p * w; }); A.shift(); }
+      }
+      if (!B.length) wins++;
+    }
+    return mine.length ? wins / runs : 0;
   }
 
   // --- Jefe mundial (WorldBoss.power / autoTeam) ---------------------------------------
@@ -211,8 +267,6 @@ export function createEngine(game, save = null) {
     const f = (x) => Math.floor((Math.floor((2 * x * m.level) / 100) + 5) * k);
     return Math.max(f(b.atk), f(b.spa));
   }
-  const beingOf = (m) => sp(m.id)?.b ?? (m.shiny ? 'shiny:' : 'mon:') + m.id;
-  const apart = (x, y) => (C.TEAM_APART || []).some(([a, list]) => (x.id === a && list.includes(y.id)) || (y.id === a && list.includes(x.id)));
   function worldBossTeam(mons, { exclude = new Set() } = {}) {
     const rows = mons.filter((m) => !exclude.has(m.uid)).map((m) => ({ mon: m, power: wbPower(m) })).sort((a, b) => b.power - a.power);
     const seen = new Set(), team = [];
@@ -272,7 +326,12 @@ export function createEngine(game, save = null) {
       const alive = Math.min(B.RIPOSTE_S, survives * B.BOSS_S * B.TEAM * 0.5);
       return { mon: m, value: dps * alive, dps, hit, move: k, hp, taken, survives };
     }).sort((a, b) => b.value - a.value);
-    return { boss, team: rows.slice(0, B.TEAM), ranking: rows };
+    const team = [];
+    for (const r of rows) {
+      if (team.length >= B.TEAM) break;
+      if (fits(team.map((t) => t.mon), r.mon)) team.push(r);
+    }
+    return { boss, team, ranking: rows };
   }
 
   // --- Rivales -------------------------------------------------------------------------------
@@ -298,7 +357,7 @@ export function createEngine(game, save = null) {
   }
 
   return {
-    statsOf, maxHp, effectiveness, bestHit, counter, teamVs, teamVsMany, wbPower, worldBossTeam,
+    statsOf, maxHp, effectiveness, bestHit, counter, teamVs, teamVsMany, fits, winChance, wbPower, worldBossTeam,
     blocBoss, blocSteps, blocTeam, raidFoe, zoneFoe, towerLevel, towerPool, isLegend, shinyBonus, species: sp,
   };
 }

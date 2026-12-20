@@ -108,3 +108,13 @@ details.more summary { cursor: pointer; font-weight: 600; margin-bottom: 8px; }
 .note { font-size: 13px; color: var(--muted); margin: 10px 0 0; }
 .warn { color: var(--warn); }
 .foot { padding: 24px 16px 40px; font-size: 12px; }
+
+.team-head { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; margin-bottom: 12px; }
+.team-head h3 { margin: 0; }
+.win { display: flex; align-items: center; gap: 10px; border: 1px solid var(--line); border-radius: var(--radius); padding: 8px 14px; }
+.win-pct { font-size: 26px; font-weight: 800; font-variant-numeric: tabular-nums; line-height: 1; }
+.win-txt { display: flex; flex-direction: column; font-size: 12px; color: var(--muted); }
+.win-txt b { color: var(--ink); font-size: 13px; }
+.win.good .win-pct { color: var(--ok); }
+.win.mid .win-pct { color: var(--warn); }
+.win.bad .win-pct { color: var(--accent); }

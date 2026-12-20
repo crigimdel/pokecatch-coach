@@ -83,3 +83,46 @@ test('torre: nivel por planta y especies del tipo pedido', () => {
 test('una partida comprimida da un error claro', () => {
   assert.throws(() => monsFromSave({ mons: [['x', 1, 5]] }), /comprimido/);
 });
+
+// --- Reglas de equipo y probabilidad de victoria ----------------------------------------------
+const megaIds = Object.entries(game.species).filter(([, s]) => s.mega != null).map(([id]) => +id).slice(0, 3);
+const ruleSave = {
+  dex: {},
+  mons: [
+    ...megaIds.map((id, i) => ({ uid: 'm' + i, id, level: 100, shiny: false })),
+    { uid: 'x1', id: 9, level: 100, shiny: false },
+    { uid: 'x2', id: 9, level: 100, shiny: false },
+    { uid: 'x3', id: 9, level: 100, shiny: true },
+    { uid: 'x4', id: 3, level: 100, shiny: false },
+  ],
+};
+const R = createEngine(game, ruleSave);
+const rmons = monsFromSave(ruleSave);
+const megaCount = (team) => team.filter((r) => game.species[r.mon.id].mega != null).length;
+
+test('una sola mega por equipo', () => {
+  assert.ok(megaIds.length >= 2);
+  assert.equal(megaCount(R.teamVs(rmons, { id: 6, level: 100 }, 6).team), 1);
+  assert.equal(megaCount(R.teamVsMany(rmons, [{ id: 6, level: 100 }, { id: 3, level: 100 }], 6).team), 1);
+  assert.ok(megaCount(R.blocTeam(rmons, game.config.BLOC_BOSS.BOSSES[0], 0, 'atk').team) <= 1);
+  assert.ok(megaCount(R.worldBossTeam(rmons).team) <= 1);
+});
+
+test('sin repetir Pokémon: misma especie solo si cambia el shiny, y en la Élite ni eso', () => {
+  const normal = R.teamVs(rmons, { id: 6, level: 100 }, 6).team.filter((r) => r.mon.id === 9);
+  assert.equal(normal.length, 2); // uno normal y uno shiny
+  assert.notEqual(normal[0].mon.shiny, normal[1].mon.shiny);
+  const elite = R.teamVs(rmons, { id: 6, level: 100 }, 6, { bySpecies: true }).team.filter((r) => r.mon.id === 9);
+  assert.equal(elite.length, 1);
+});
+
+test('probabilidad de victoria: estable, entre 0 y 1, y mejor con mejor equipo', () => {
+  const strong = [{ id: 9, level: 100 }, { id: 9, level: 100 }];
+  const weak = [{ id: 3, level: 10 }];
+  const foe = [{ id: 6, level: 60 }];
+  const a = R.winChance(strong, foe), b = R.winChance(strong, foe);
+  assert.equal(a, b);
+  assert.ok(a >= 0 && a <= 1);
+  assert.ok(a > R.winChance(weak, foe));
+  assert.equal(R.winChance([], foe), 0);
+});

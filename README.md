@@ -42,8 +42,12 @@ El motor (`src/engine.js`) reproduce las fórmulas que el propio juego usa en su
 | Equipo contra un rival | `Adventure.counterTeam` |
 | Jefe mundial | `WorldBoss.power` / `autoTeam` |
 | Jefe del bloque | `BlocBoss.bossAt` (+ una estimación de su simulación) |
+| Probabilidad de victoria | `Adventure.winChance` (serie de duelos simulada 2.000 veces) |
+| Reglas de equipo: una sola mega, sin repetir Pokémon (especie + shiny; en la Élite, especie) | `Game.beingOf` / `speciesOf` |
 
 `tools/verify-against-game.mjs` lo comprueba contra el juego real: con una partida de prueba, las estadísticas, PS y potencias salen idénticas y el valor de counter coincide al 0,01 % (contra rivales normales, jefes de raid, zonas legendarias y Élite).
+
+La probabilidad de victoria usa el mismo modelo de duelos que el juego y coincide con su `winChance` dentro del margen de su propio azar (±1,5 %). Es el modelo simplificado del juego: no tiene en cuenta los PS extra de los jefes ni la ayuda de tus aliados en las raids.
 
 Lo que es una estimación: el orden del **jefe del bloque** (el juego simula el combate segundo a segundo), la **torre** (las plantas sacan 3 rivales al azar cada semana; el Coach cubre todos los posibles) y la **mega-raid** (el juego no publica todos sus ajustes).
 

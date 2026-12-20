@@ -227,11 +227,23 @@ const counterCols = [
   { h: 'Valor', num: true, v: (r) => fmt(r.value) },
 ];
 
-function counterSection(panel, foe, size, { title, tags, note, legendCap } = {}) {
-  const { team, ranking } = E.teamVs(MONS, foe, size, { legendCap });
+// Recuadro con la probabilidad de victoria (modelo de duelos del propio juego: Adventure.winChance)
+function winBox(p, caption) {
+  const pct = Math.round(100 * p);
+  const cls = pct >= 70 ? 'good' : pct >= 40 ? 'mid' : 'bad';
+  return `<div class="win ${cls}" title="Estimación del propio juego: simula el combate 2.000 veces como una serie de duelos.">
+    <div class="win-pct">${pct} %</div><div class="win-txt"><b>Probabilidad de victoria</b><span>${caption}</span></div></div>`;
+}
+
+const RULES_NOTE = 'Como en el juego: una sola mega por equipo y sin repetir el mismo Pokémon (especie y shiny).';
+
+function counterSection(panel, foe, size, { title, tags, note, legendCap, bySpecies, kind = foe.boss ? 'static' : 'trainer', winCaption } = {}) {
+  const { team, ranking } = E.teamVs(MONS, foe, size, { legendCap, bySpecies });
+  const p = E.winChance(team.map((r) => r.mon), [foe], { kind, levelCap: foe.boss ? foe.level : null });
   panel.insertAdjacentHTML('beforeend', foeCard(foe.id, { level: foe.level, title, tags, note })
-    + `<div class="card"><h3>Tu mejor equipo (${team.length})</h3>${counterCards(team, foe)}${rankingTable(ranking, counterCols)}
-       <p class="note">«Valor» es la puntuación que usa el propio juego para su equipo automático: daño que haces × lo que aguantas frente a lo que te hace el rival.</p></div>`);
+    + `<div class="card"><div class="team-head"><h3>Tu mejor equipo (${team.length})</h3>${winBox(p, winCaption || 'con este equipo, en este orden')}</div>
+       ${counterCards(team, foe)}${rankingTable(ranking, counterCols)}
+       <p class="note">${RULES_NOTE} «Valor» es la puntuación que usa el propio juego para su equipo automático: daño que haces × lo que aguantas frente a lo que te hace el rival.</p></div>`);
 }
 
 function dayMissing(panel) {
@@ -256,7 +268,7 @@ function viewRaids(panel) {
   const foe = E.raidFoe(id);
   const mine = GAME.config.RAID?.MINE || 2;
   counterSection(panel, foe, mine, {
-    title: `Jefe de raid de hoy (${today})`, tags: ['Shiny', 'Jefe'],
+    title: `Jefe de raid de hoy (${today})`, tags: ['Shiny', 'Jefe'], winCaption: `solo con tus ${mine} Pokémon, sin contar a tus aliados`,
     note: `En la raid llevas ${mine} Pokémon tuyos (más los de tus aliados), así que te propongo los ${mine} mejores. Más abajo tienes la lista completa.`,
   });
 }
@@ -298,14 +310,14 @@ function viewBloc(panel) {
         { h: 'Daño/s', num: true, v: (x) => fmt(x.dps) },
         { h: 'Aguanta', num: true, v: (x) => fmt(x.survives, 1) },
       ])}
-      <p class="note">El jefe del bloque se pelea con ${GAME.config.BLOC_BOSS.TEAM} Pokémon. El orden combina el daño por segundo contra el jefe con lo que aguanta cada uno sus ataques (estimación de la simulación del juego).</p></div>`);
+      <p class="note">${RULES_NOTE} El jefe del bloque se pelea con ${GAME.config.BLOC_BOSS.TEAM} Pokémon. El orden combina el daño por segundo contra el jefe con lo que aguanta cada uno sus ataques (estimación de la simulación del juego).</p></div>`);
 }
 
 function viewWorldBoss(panel) {
   const used = new Set(Object.keys(SAVE.wb?.used || {}));
   const { team, ranking } = E.worldBossTeam(MONS, { exclude: used });
   panel.insertAdjacentHTML('beforeend', `<div class="card"><h2>Jefe mundial</h2>
-    <p>Contra el jefe mundial el tipo no importa: el daño de cada Pokémon es su <strong>Ataque o Ataque Especial más alto</strong> (con el bonus shiny y el de rango). El juego no deja repetir la misma especie en el equipo.</p></div>
+    <p>Contra el jefe mundial el tipo no importa: el daño de cada Pokémon es su <strong>Ataque o Ataque Especial más alto</strong> (con el bonus shiny y el de rango). El juego no deja repetir la misma especie en el equipo ni llevar más de una mega. Aquí no hay victoria o derrota: cuenta el daño total.</p></div>
     <div class="card"><h3>Tu mejor equipo (${team.length})</h3><div class="grid">${team.map((r, i) => `<div class="mon">
       <div class="head"><span class="nm"><span class="rank-badge">${i + 1}</span>${monLabel(r.mon)}</span><span class="lv">Nv. ${r.mon.level}</span></div>
       ${typesOf(r.mon.id)} ${extras(r.mon)}<dl><dt>Potencia</dt><dd>${fmt(r.power)}</dd></dl></div>`).join('')}</div>
@@ -331,10 +343,20 @@ function viewTower(panel) {
   const pool = E.towerPool(types);
   const foes = pool.map((id) => ({ id, level }));
   const { team, ranking } = E.teamVsMany(MONS, foes, GAME.config.TEAM_SIZE);
+  // Probabilidad media contra plantas al azar de esta lista (cada planta saca T.SIZE rivales)
+  let seed = floor * 7919 + types.join().length;
+  const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+  const draws = 40;
+  let pSum = 0;
+  for (let i = 0; i < draws && pool.length; i++) {
+    const pick = Array.from({ length: Math.min(T.SIZE || 3, pool.length) }, () => foes[Math.floor(rnd() * foes.length)]);
+    pSum += E.winChance(team.map((r) => r.mon), pick, { kind: 'trainer', runs: 300, seed: i + 1 });
+  }
+  const pTower = pool.length ? pSum / draws : 0;
   const worst = (r) => r.vs.reduce((a, b) => (b.norm < a.norm ? b : a));
   panel.insertAdjacentHTML('beforeend', `<div class="card"><h2>Torre · planta ${floor}</h2>
       <p>Rivales de nivel <strong>${level}</strong> con tipo ${types.map(typeChip).join(' ')}: ${pool.length} especies posibles (formas finales, sin legendarios). Tu récord: planta ${top}.</p></div>
-    <div class="card"><h3>Equipo con mejor cobertura (${team.length})</h3><div class="grid">${team.map((r, i) => {
+    <div class="card"><div class="team-head"><h3>Equipo con mejor cobertura (${team.length})</h3>${winBox(pTower, `media contra ${draws} plantas al azar de ${T.SIZE || 3} rivales`)}</div><div class="grid">${team.map((r, i) => {
       const w = worst(r);
       return `<div class="mon"><div class="head"><span class="nm"><span class="rank-badge">${i + 1}</span>${monLabel(r.mon)}</span><span class="lv">Nv. ${r.mon.level}</span></div>
         ${typesOf(r.mon.id)} ${extras(r.mon)}
@@ -342,7 +364,7 @@ function viewTower(panel) {
         <dt>Peor rival</dt><dd>${esc(spName(w.foe.id))}</dd></dl></div>`;
     }).join('')}</div>
     ${rankingTable(ranking, [{ h: 'Eficacia media', num: true, v: (r) => fmt(100 * r.avg) + ' %' }])}
-    <p class="note">Las plantas de la torre sacan 3 rivales al azar de esta lista cada semana, así que el equipo busca cubrir a todos: cada rival cuenta lo que vale contra él tu mejor Pokémon del equipo.</p></div>`);
+    <p class="note">${RULES_NOTE} Las plantas de la torre sacan 3 rivales al azar de esta lista cada semana, así que el equipo busca cubrir a todos: cada rival cuenta lo que vale contra él tu mejor Pokémon del equipo.</p></div>`);
 }
 
 function viewZones(panel) {
@@ -361,8 +383,8 @@ function viewZones(panel) {
   const cap = tier ? GAME.config.ELITE?.LEGENDS ?? 1 : Infinity;
   counterSection(panel, foe, GAME.config.TEAM_SIZE, {
     title: tier ? `Élite ${['I', 'II', 'III', 'IV', 'V'][tier - 1]}` : 'Zona legendaria', tags: ['Jefe', z.burst ? `Ráfaga: ${moveName(z.burst)}` : ''].filter(Boolean),
-    legendCap: cap,
-    note: tier ? `En la Élite solo puedes llevar ${cap} legendario${cap === 1 ? '' : 's'}; el equipo ya lo respeta.` : '',
+    legendCap: cap, bySpecies: !!tier,
+    note: tier ? `En la Élite solo puedes llevar ${cap} legendario${cap === 1 ? '' : 's'} y no puedes repetir especie (aunque uno sea shiny); el equipo ya lo respeta.` : '',
   });
 }
 
