@@ -5,8 +5,8 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>PokeCatch Coach</title>
   <meta name="description" content="Recomendador de equipos para PokeCatch Online a partir de tu propia partida.">
-  <link rel="stylesheet" href="styles.css">
-  <script type="module" src="src/app.js"></script>
+  <link rel="stylesheet" href="styles.css?v=20261220c">
+  <script type="module" src="src/app.js?v=20261220c"></script>
 </head>
 <body>
   <header class="top">
@@ -26,8 +26,10 @@
           <details class="alt" id="mobile-steps">
             <summary><strong>En el móvil (Chrome para Android)</strong></summary>
             <ol>
-              <li><button id="copy-bookmarklet" class="primary">Copiar el código del marcador</button> <span id="copy-status" class="muted"></span>
-                <textarea id="bookmarklet-text" rows="3" hidden readonly></textarea></li>
+              <li><button id="copy-bookmarklet" class="primary" type="button">Copiar el código del marcador</button>
+                <p id="copy-status" class="copy-status" role="status"></p>
+                <p class="muted">Si no se copia, mantén pulsado este cuadro → <em>Seleccionar todo</em> → <em>Copiar</em>:</p>
+                <textarea id="bookmarklet-text" rows="4" readonly></textarea></li>
               <li>Guarda cualquier página como marcador (menú <b>⋮</b> → estrella ☆) y luego edítalo (menú <b>⋮</b> → <em>Marcadores</em> → mantén pulsado el marcador → <em>Editar</em>).</li>
               <li>Ponle de nombre <b>PokeCatch Coach</b> y en la dirección (URL) borra lo que haya y <b>pega</b> el código copiado. Guarda.</li>
             </ol>

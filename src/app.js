@@ -1,5 +1,5 @@
-import { createEngine, monsFromSave } from './engine.js';
-import { createRealSim } from './realsim.js';
+import { createEngine, monsFromSave } from './engine.js?v=20261220c';
+import { createRealSim } from './realsim.js?v=20261220c';
 
 const GAME_ORIGIN = 'https://pokecatch-online.app';
 const SAVE_KEY = 'pokecatch-coach-save';
@@ -92,19 +92,31 @@ function setupBookmarklet() {
     if (isTouch()) $('#mobile-steps').open = true;
     else alert('Arrastra este botón a tu barra de marcadores y púlsalo estando en el juego.');
   });
-  $('#copy-bookmarklet').addEventListener('click', async () => {
-    const out = $('#copy-status');
-    try {
-      await navigator.clipboard.writeText(url);
-      out.textContent = '¡Copiado! Ahora sigue los pasos de abajo.';
-    } catch {
-      const ta = $('#bookmarklet-text');
-      ta.hidden = false;
-      ta.value = url;
-      ta.select();
-      out.textContent = 'No he podido copiarlo solo: copia el texto seleccionado.';
-    }
-  });
+  const ta = $('#bookmarklet-text');
+  ta.value = url;
+  ta.addEventListener('focus', () => ta.select());
+  $('#copy-bookmarklet').addEventListener('click', () => copyBookmarklet(url));
+}
+
+// Copiar el código del marcador: API del portapapeles y, si falla, el método clásico con el cuadro de texto.
+async function copyBookmarklet(url) {
+  const out = $('#copy-status');
+  const ta = $('#bookmarklet-text');
+  let ok = false;
+  try {
+    await navigator.clipboard.writeText(url);
+    ok = true;
+  } catch { /* se prueba el otro método */ }
+  if (!ok) {
+    ta.focus();
+    ta.select();
+    ta.setSelectionRange(0, ta.value.length);
+    try { ok = document.execCommand('copy'); } catch { ok = false; }
+  }
+  out.className = 'copy-status ' + (ok ? 'ok' : 'bad');
+  out.textContent = ok
+    ? '✔ Copiado. Ahora crea el marcador (pasos 2 y 3) y pega el código en su dirección.'
+    : 'No he podido copiarlo automáticamente: mantén pulsado el cuadro de abajo, «Seleccionar todo» y «Copiar».';
 }
 
 // Partida que llega en la dirección (#partida=...), puesta por el marcador.

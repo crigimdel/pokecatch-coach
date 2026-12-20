@@ -156,3 +156,7 @@ ul.warn { margin: 10px 0 0; padding-left: 20px; font-size: 14px; }
 #mobile-steps ol { padding-left: 20px; }
 #mobile-steps li { margin: 8px 0; }
 #bookmarklet-text { width: 100%; font: 12px ui-monospace, monospace; margin-top: 6px; }
+.copy-status { margin: 6px 0; font-size: 14px; font-weight: 600; }
+.copy-status:empty { display: none; }
+.copy-status.ok { color: var(--ok); }
+.copy-status.bad { color: var(--warn); }
