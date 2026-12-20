@@ -183,7 +183,8 @@ function useSave(save, persist) {
   $('#app').hidden = false;
   renderTrainer();
   renderTabs();
-  loadDayFile().then(() => render());
+  // Al llegar el archivo diario solo se redibujan las pestañas que lo usan (no se pierde lo que estés escribiendo).
+  loadDayFile().then(() => { if (['raids', 'mega', 'bloc'].includes(currentTab)) render(); });
   render();
 }
 
@@ -264,11 +265,14 @@ const moveName = (k) => (k && GAME.moves[k] ? GAME.moves[k].n : '—');
 const typeChip = (t) => `<span class="type" style="background:${TYPE_ES[t]?.[1] || '#888'}">${TYPE_ES[t]?.[0] || t}</span>`;
 const typesOf = (id) => `<span class="chips">${(GAME.species[id]?.t || []).map(typeChip).join('')}</span>`;
 const monLabel = (m) => `${esc(spName(m.id))}${m.shiny ? ' <span class="shiny" title="Shiny">★</span>' : ''}`;
+// Sprites del propio juego (pesan menos de 1 KB, el navegador los guarda una semana y solo se cargan al verse).
+const SPRITES = 'https://pokecatch-online.app/assets/pokemon/';
+const sprite = (id, shiny, cls = '') => `<img class="sprite ${cls}" src="${SPRITES}${shiny ? 'shiny/' : ''}${id}.png" alt="" width="68" height="56" loading="lazy" decoding="async" onerror="this.style.visibility='hidden'">`;
 const extras = (m) => [m.rank ? `Rango ${m.rank}` : '', m.fav ? 'Favorito' : ''].filter(Boolean).map((x) => `<span class="tag">${x}</span>`).join(' ');
 
 function foeCard(id, { level, title, tags = [], note = '' }) {
   return `<div class="card"><div class="foe">
-    <div><div class="muted">${esc(title)}</div><div class="name">${esc(spName(id))}</div></div>
+    ${sprite(id, false, 'big')}<div><div class="muted">${esc(title)}</div><div class="name">${esc(spName(id))}</div></div>
     ${typesOf(id)}<span class="tag">Nv. ${level}</span>${tags.map((t) => `<span class="tag">${esc(t)}</span>`).join('')}
   </div>${note ? `<p class="note">${note}</p>` : ''}</div>`;
 }
@@ -276,7 +280,7 @@ function foeCard(id, { level, title, tags = [], note = '' }) {
 function counterCards(team, foe) {
   const maxV = Math.max(...team.map((r) => r.value), 1e-9);
   return `<div class="grid">${team.map((r, i) => `<div class="mon">
-      <div class="head"><span class="nm"><span class="rank-badge">${i + 1}</span>${monLabel(r.mon)}</span><span class="lv">Nv. ${r.mon.level}</span></div>
+      <div class="head"><span class="nm"><span class="rank-badge">${i + 1}</span>${sprite(r.mon.id, r.mon.shiny)}${monLabel(r.mon)}</span><span class="lv">Nv. ${r.mon.level}</span></div>
       ${typesOf(r.mon.id)} ${extras(r.mon)}
       <dl>
         <dt>Ataque</dt><dd>${esc(moveName(r.move))}</dd>
@@ -376,7 +380,7 @@ function viewBloc(panel) {
   panel.insertAdjacentHTML('beforeend', foeCard(boss, { level: r.boss.level, title: `Jefe del bloque de hoy (${DAY.bloc.day})`, tags: [`${fmt(r.boss.hp)} PS`, tasteTxt],
     note: `Movimientos del jefe: ${(r.boss.moves || []).map(moveName).map(esc).join(', ') || '—'}.${bestTxt}` })
     + `<div class="card"><h3>Tu mejor equipo (${r.team.length})</h3><div class="grid">${r.team.map((x, i) => `<div class="mon">
-        <div class="head"><span class="nm"><span class="rank-badge">${i + 1}</span>${monLabel(x.mon)}</span><span class="lv">Nv. ${x.mon.level}</span></div>
+        <div class="head"><span class="nm"><span class="rank-badge">${i + 1}</span>${sprite(x.mon.id, x.mon.shiny)}${monLabel(x.mon)}</span><span class="lv">Nv. ${x.mon.level}</span></div>
         ${typesOf(x.mon.id)} ${extras(x.mon)}
         <dl><dt>Ataque</dt><dd>${esc(moveName(x.move))}</dd><dt>Daño/golpe</dt><dd>${fmt(x.hit)} PS</dd><dt>Aguanta</dt><dd>~${fmt(x.survives, 1)} golpes</dd></dl></div>`).join('')}</div>
       ${rankingTable(r.ranking, [
@@ -394,7 +398,7 @@ function viewWorldBoss(panel) {
   panel.insertAdjacentHTML('beforeend', `<div class="card"><h2>Jefe mundial</h2>
     <p>Contra el jefe mundial el tipo no importa: el daño de cada Pokémon es su <strong>Ataque o Ataque Especial más alto</strong> (con el bonus shiny y el de rango). El juego no deja repetir la misma especie en el equipo ni llevar más de una mega. Aquí no hay victoria o derrota: cuenta el daño total.</p></div>
     <div class="card"><h3>Tu mejor equipo (${team.length})</h3><div class="grid">${team.map((r, i) => `<div class="mon">
-      <div class="head"><span class="nm"><span class="rank-badge">${i + 1}</span>${monLabel(r.mon)}</span><span class="lv">Nv. ${r.mon.level}</span></div>
+      <div class="head"><span class="nm"><span class="rank-badge">${i + 1}</span>${sprite(r.mon.id, r.mon.shiny)}${monLabel(r.mon)}</span><span class="lv">Nv. ${r.mon.level}</span></div>
       ${typesOf(r.mon.id)} ${extras(r.mon)}<dl><dt>Potencia</dt><dd>${fmt(r.power)}</dd></dl></div>`).join('')}</div>
       ${rankingTable(ranking, [{ h: 'Potencia', num: true, v: (r) => fmt(r.power) }])}
       ${used.size ? `<p class="note">He quitado ${used.size} Pokémon que ya atacaron hoy.</p>` : ''}</div>`);
@@ -433,7 +437,7 @@ function viewTower(panel) {
       <p>Rivales de nivel <strong>${level}</strong> con tipo ${types.map(typeChip).join(' ')}: ${pool.length} especies posibles (formas finales, sin legendarios). Tu récord: planta ${top}.</p></div>
     <div class="card"><div class="team-head"><h3>Equipo con mejor cobertura (${team.length})</h3>${winBox(pTower, `media contra ${draws} plantas al azar de ${T.SIZE || 3} rivales`)}</div><div class="grid">${team.map((r, i) => {
       const w = worst(r);
-      return `<div class="mon"><div class="head"><span class="nm"><span class="rank-badge">${i + 1}</span>${monLabel(r.mon)}</span><span class="lv">Nv. ${r.mon.level}</span></div>
+      return `<div class="mon"><div class="head"><span class="nm"><span class="rank-badge">${i + 1}</span>${sprite(r.mon.id, r.mon.shiny)}${monLabel(r.mon)}</span><span class="lv">Nv. ${r.mon.level}</span></div>
         ${typesOf(r.mon.id)} ${extras(r.mon)}
         <dl><dt>Eficacia media</dt><dd><div class="bar"><i style="width:${(100 * r.avg).toFixed(0)}%"></i></div></dd>
         <dt>Peor rival</dt><dd>${esc(spName(w.foe.id))}</dd></dl></div>`;
@@ -452,7 +456,11 @@ const tierName = (t) => (t ? `Élite ${TIER_ROMAN[t - 1]}` : 'Zona legendaria');
 const zoneRules = (tier) => ({ legendCap: tier ? GAME.config.ELITE?.LEGENDS ?? 1 : Infinity });
 const regionName = (k) => GAME.regions.find((r) => r.key === k)?.name || k;
 const sortedZones = () => [...GAME.zones].sort((a, b) => GAME.regions.findIndex((r) => r.key === a.region) - GAME.regions.findIndex((r) => r.key === b.region) || a.id - b.id);
-const zoneOptions = (zid) => sortedZones().map((z) => `<option value="${z.id}" ${z.id === zid ? 'selected' : ''}>${esc(spName(z.id))} — ${esc(z.zone || '')} (${esc(regionName(z.region))})</option>`).join('');
+const ZONE_GROUPS = [['zone', 'Zonas legendarias'], ['roam', 'Legendarios errantes'], ['mega', 'Megas legendarias']];
+const zoneOptions = (zid) => ZONE_GROUPS.map(([kind, label]) => {
+  const zs = sortedZones().filter((z) => (z.kind || 'zone') === kind);
+  return zs.length ? `<optgroup label="${label}">${zs.map((z) => `<option value="${z.id}" ${z.id === zid ? 'selected' : ''}>${esc(spName(z.id))} — ${esc(z.zone || '')} (${esc(regionName(z.region))})</option>`).join('')}</optgroup>` : '';
+}).join('');
 const tierOptions = (tier) => `<option value="0">Zona legendaria</option>${[1, 2, 3, 4, 5].map((t) => `<option value="${t}" ${t === tier ? 'selected' : ''}>${tierName(t)}</option>`).join('')}`;
 const monByUid = (uid) => MONS.find((m) => m.uid === uid);
 const teamNames = (uids) => uids.map((u) => { const m = monByUid(u); return m ? monLabel(m) : '?'; }).join(', ');
@@ -599,21 +607,65 @@ function openInSim(zone, tier, uids) {
 
 // --- Simulador ---
 
-let MON_INDEX = null; // { labels: Map(etiqueta -> mon), labelOf: Map(uid -> etiqueta), options }
+// Buscador de tus Pokémon: sin acentos ni mayúsculas; «shiny» o «★» en el texto filtra los shiny.
+const norm = (t) => String(t).normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+let MON_INDEX = null;
 function monIndex() {
   if (MON_INDEX && MON_INDEX.mons === MONS) return MON_INDEX;
-  const sorted = [...MONS].sort((a, b) => spName(a.id).localeCompare(spName(b.id), 'es') || (b.shiny ? 1 : 0) - (a.shiny ? 1 : 0) || b.level - a.level || (b.rank || 0) - (a.rank || 0));
-  const labels = new Map();
-  const labelOf = new Map();
-  for (const m of sorted) {
-    let l = `${spName(m.id)} — ${m.shiny ? '★ SHINY' : 'normal'} · Nv. ${m.level} · Rango ${m.rank || 0}`;
-    for (let n = 2; labels.has(l); n++) l = l.replace(/ \(\d+\)$/, '') + ` (${n})`;
-    labels.set(l, m);
-    labelOf.set(m.uid, l);
-  }
-  const opts = (keep) => [...labels].filter(([, m]) => keep(m)).map(([l]) => `<option value="${esc(l)}"></option>`).join('');
-  MON_INDEX = { mons: MONS, labels, labelOf, options: { all: opts(() => true), shiny: opts((m) => m.shiny), normal: opts((m) => !m.shiny) } };
+  const list = MONS.map((m) => ({ m, key: norm(spName(m.id)) }))
+    .sort((a, b) => a.key.localeCompare(b.key) || (b.m.shiny ? 1 : 0) - (a.m.shiny ? 1 : 0) || b.m.level - a.m.level || (b.m.rank || 0) - (a.m.rank || 0));
+  MON_INDEX = { mons: MONS, list };
   return MON_INDEX;
+}
+function searchMons(text, show, limit = 40) {
+  let q = norm(text).trim();
+  let onlyShiny = show === 'shiny';
+  if (/(^|\s)(shiny|★)(\s|$)/.test(q)) { onlyShiny = true; q = q.replace(/(^|\s)(shiny|★)(\s|$)/g, ' ').trim(); }
+  const rows = monIndex().list.filter(({ m, key }) => (!onlyShiny || m.shiny) && (show !== 'normal' || !m.shiny) && (!q || key.includes(q)));
+  if (q) rows.sort((a, b) => (b.key.startsWith(q) ? 1 : 0) - (a.key.startsWith(q) ? 1 : 0));
+  return { total: rows.length, rows: rows.slice(0, limit).map((r) => r.m) };
+}
+const variantTag = (m) => (m.shiny ? '<span class="variant shiny-v">★ Shiny</span>' : '<span class="variant">Normal</span>');
+const pickRow = (m, i) => `<li role="option" data-uid="${esc(m.uid)}" data-i="${i}">${sprite(m.id, m.shiny)}
+  <span class="pk-main"><b>${esc(spName(m.id))}</b> ${variantTag(m)}<span class="pk-sub">Nv. ${m.level} · Rango ${m.rank || 0}${m.fav ? ' · Favorito' : ''}</span></span>${typesOf(m.id)}</li>`;
+
+// Cuadro de búsqueda con lista desplegable (sirve igual con dedo que con teclado).
+function attachPicker(input, onPick, getShow) {
+  const box = document.createElement('ul');
+  box.className = 'picker';
+  box.setAttribute('role', 'listbox');
+  box.hidden = true;
+  input.after(box);
+  let rows = [];
+  let active = -1;
+  const paint = () => {
+    const res = searchMons(input.value, getShow());
+    rows = res.rows;
+    active = rows.length ? 0 : -1;
+    box.innerHTML = rows.length
+      ? rows.map(pickRow).join('') + (res.total > rows.length ? `<li class="pk-more">y ${fmt(res.total - rows.length)} más: escribe más letras para afinar</li>` : '')
+      : '<li class="pk-more">Ningún Pokémon tuyo coincide</li>';
+    mark();
+    box.hidden = false;
+  };
+  const mark = () => box.querySelectorAll('li[data-uid]').forEach((li) => li.classList.toggle('active', +li.dataset.i === active));
+  const choose = (i) => { const m = rows[i]; if (m) { box.hidden = true; onPick(m); } };
+  input.addEventListener('focus', () => { input.select(); paint(); });
+  input.addEventListener('input', paint);
+  input.addEventListener('blur', () => setTimeout(() => { box.hidden = true; }, 150));
+  input.addEventListener('keydown', (e) => {
+    if (box.hidden) return;
+    if (e.key === 'ArrowDown') { active = Math.min(rows.length - 1, active + 1); mark(); e.preventDefault(); }
+    else if (e.key === 'ArrowUp') { active = Math.max(0, active - 1); mark(); e.preventDefault(); }
+    else if (e.key === 'Enter') { choose(active); e.preventDefault(); }
+    else if (e.key === 'Escape') { box.hidden = true; }
+  });
+  box.addEventListener('pointerdown', (e) => {
+    const li = e.target.closest('li[data-uid]');
+    if (!li) return;
+    e.preventDefault();
+    choose(+li.dataset.i);
+  });
 }
 
 function defaultSimState() {
@@ -649,7 +701,6 @@ function simProblems(st) {
 function viewSim(panel) {
   SIMSTATE ||= defaultSimState();
   const st = SIMSTATE;
-  const idx = monIndex();
   const z = sortedZones().find((x) => x.id === st.zone) || sortedZones()[0];
   const foe = E.zoneFoe(z, st.tier);
   const size = GAME.config.TEAM_SIZE;
@@ -670,7 +721,6 @@ function viewSim(panel) {
     </div></div>
     <div id="s-suggest-progress"></div>
     <div class="controls"><label>Buscar entre<select id="s-show">${[['all', 'Todos mis Pokémon'], ['shiny', 'Solo los shiny ★'], ['normal', 'Solo los normales']].map(([k, t]) => `<option value="${k}" ${k === (st.show || 'all') ? 'selected' : ''}>${t}</option>`).join('')}</select></label></div>
-    <datalist id="s-mons">${idx.options[st.show || 'all']}</datalist>
     <div class="table-wrap"><table class="sim-team">
       <thead><tr><th>#</th><th>Pokémon</th><th>Variante</th><th>Tipos</th><th>Rango para simular</th><th></th></tr></thead>
       <tbody>${Array.from({ length: size }, (_, i) => {
@@ -680,8 +730,8 @@ function viewSim(panel) {
         const eff = s ? effRank(s, st) : 0;
         return `<tr data-i="${i}">
           <td>${i + 1}</td>
-          <td><input class="s-mon" list="s-mons" placeholder="Escribe para buscar…" value="${m ? esc(idx.labelOf.get(m.uid)) : ''}" autocomplete="off"></td>
-          <td>${m ? (m.shiny ? '<span class="variant shiny-v">★ Shiny</span>' : '<span class="variant">Normal</span>') : ''}</td>
+          <td><div class="pk-field">${m ? sprite(m.id, m.shiny) : '<span class="sprite empty"></span>'}<div class="pk-wrap"><input class="s-mon" type="search" enterkeyhint="search" placeholder="Busca un Pokémon…" value="${m ? esc(spName(m.id) + (m.shiny ? ' ★' : '') + ' · Nv. ' + m.level) : ''}" autocomplete="off" autocapitalize="off" spellcheck="false"></div></div></td>
+          <td>${m ? variantTag(m) : ''}</td>
           <td>${m ? typesOf(m.id) : ''}</td>
           <td>${m ? `<label class="rank-lbl">Rango <select class="s-rank">${Array.from({ length: rmax + 1 }, (_, r) => `<option value="${r}" ${r === eff ? 'selected' : ''}>${r === cur ? `${r} (actual)` : r}</option>`).join('')}</select></label>` : ''}</td>
           <td>${m ? '<button class="link s-del" title="Quitar">✕</button>' : ''}</td>
@@ -701,17 +751,15 @@ function viewSim(panel) {
   $('#s-tier').addEventListener('change', (e) => { st.tier = +e.target.value; reset(); });
   $('#s-minrank').addEventListener('change', (e) => { st.minRank = +e.target.value; st.slots.forEach((s) => { s.rank = null; }); reset(); });
   $('#s-runs').addEventListener('change', (e) => { st.runs = +e.target.value; });
-  $('#s-show').addEventListener('change', (e) => { st.show = e.target.value; $('#s-mons').innerHTML = idx.options[st.show]; });
+  $('#s-show').addEventListener('change', (e) => { st.show = e.target.value; });
   $('#s-clear').addEventListener('click', () => { st.slots = []; reset(); });
   panel.querySelectorAll('tr[data-i]').forEach((tr) => {
     const i = +tr.dataset.i;
-    tr.querySelector('.s-mon').addEventListener('change', (e) => {
-      const m = idx.labels.get(e.target.value);
-      if (!m) { e.target.classList.add('bad'); return; }
+    attachPicker(tr.querySelector('.s-mon'), (m) => {
       if (i < st.slots.length) st.slots[i] = { uid: m.uid, rank: null };
       else st.slots.push({ uid: m.uid, rank: null });
       reset();
-    });
+    }, () => st.show || 'all');
     tr.querySelector('.s-rank')?.addEventListener('change', (e) => { st.slots[i].rank = +e.target.value; reset(); });
     tr.querySelector('.s-del')?.addEventListener('click', () => { st.slots.splice(i, 1); reset(); });
   });

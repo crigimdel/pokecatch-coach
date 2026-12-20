@@ -74,9 +74,13 @@ try {
 
     const regions = a.STORY.REGIONS.filter((r) => r.dex).map((r) => ({ key: r.key, name: r.name, dex: r.dex }));
 
-    const zones = (Array.isArray(L.ZONES) ? L.ZONES : Object.values(L.ZONES)).map((z) => {
+    // Zonas legendarias normales, legendarios errantes (ROAM_ZONES) y megas legendarias (MEGA_ZONES).
+    const list = (x) => (Array.isArray(x) ? x : Object.values(x || {}));
+    const seen = new Set();
+    const zones = [...list(L.ZONES), ...list(L.ROAM_ZONES), ...list(L.MEGA_ZONES)].filter((z) => !seen.has(z.id) && seen.add(z.id)).map((z) => {
       const elite = [1, 2, 3, 4, 5].map((t) => { try { return L.eliteKnobs(z.id, z.id, t); } catch { return null; } });
-      return { id: z.id, region: z.region, zone: z.zone, level: z.level || 100, hp: z.hp ?? null, power: z.power ?? null, burst: z.burst || null, counter: z.counter || null, elite };
+      const kind = z.mega ? 'mega' : z.roam ? 'roam' : 'zone';
+      return { id: z.id, kind, base: z.base ?? null, region: z.region, zone: z.zone, level: z.level || 100, hp: z.hp ?? null, power: z.power ?? null, burst: z.burst || null, counter: z.counter || null, elite };
     });
 
     const pick = (o, keys) => Object.fromEntries(keys.filter((k) => k in o).map((k) => [k, clone(o[k])]));

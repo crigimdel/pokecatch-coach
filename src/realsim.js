@@ -11,7 +11,7 @@ const CACHE = 'pokecatch-coach-juego';
 // Retoques mínimos al código del juego, solo dentro del simulador:
 // 1) exponer el espacio de nombres interno del juego;
 // 2) dejar empezar cualquier zona o nivel de Élite aunque aún no lo tengas desbloqueado
-//    (y repetir zonas ya completadas), para poder simular.
+//    (y repetir zonas ya completadas, también las de megas legendarias), para poder simular.
 const PATCHES = [
   { name: 'namespace', re: /([A-Za-z_$][\w$]*)\.TYPE_CHART=/, to: 'window.__PC=$1,$1.TYPE_CHART=' },
   {
@@ -20,6 +20,12 @@ const PATCHES = [
     to: '$1?!1:!1)return!1',
   },
   { name: 'zone-riddle', re: /\}:([\w$]+)==="sealed"\?\{id:([\w$]+),riddle/, to: '}:!1?{id:$2,riddle' },
+  // Las megas legendarias solo dejan jugar la Élite cuando ya las has capturado en su mega-raid.
+  {
+    name: 'mega-lock',
+    re: /if\(([\w$]+)\?\.mega&&\(([\w$]+)===7\?!([\w$]+)\.eliteOpen\(\1\)\|\|([\w$]+)\?\.capDone\(([\w$]+)\):\2>=1&&\2<=6&&!\4\?\.capDone\(\5\)\)\)return!1;/,
+    to: 'if(!1)return!1;',
+  },
 ];
 
 async function getBoot(force) {

@@ -65,7 +65,7 @@ h3 { font-size: 15px; margin: 0 0 8px; }
 .drop.over { border-color: var(--accent); color: var(--ink); }
 .drop input { display: none; }
 
-button, select, input[type=number], input[type=text], input[list] {
+button, select, input[type=number], input[type=text], input[type=search], input[list] {
   font: inherit; color: var(--ink); background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 6px 10px;
 }
 button { cursor: pointer; }
@@ -160,3 +160,28 @@ ul.warn { margin: 10px 0 0; padding-left: 20px; font-size: 14px; }
 .copy-status:empty { display: none; }
 .copy-status.ok { color: var(--ok); }
 .copy-status.bad { color: var(--warn); }
+/* Sprites del juego */
+.sprite { width: 48px; height: 40px; image-rendering: pixelated; object-fit: contain; flex: none; vertical-align: middle; }
+.sprite.big { width: 102px; height: 84px; }
+.sprite.empty { display: inline-block; border: 1px dashed var(--line); border-radius: 8px; }
+.mon .head .nm { display: inline-flex; align-items: center; gap: 4px; }
+.foe { align-items: center; }
+
+/* Buscador de Pokémon del simulador */
+.pk-field { display: flex; align-items: center; gap: 8px; }
+.pk-wrap { position: relative; flex: 1; min-width: 0; }
+.pk-wrap input { width: 100%; min-width: 0; }
+.picker { position: absolute; z-index: 20; left: 0; right: 0; top: calc(100% + 4px); margin: 0; padding: 4px; list-style: none;
+  background: var(--card); border: 1px solid var(--line); border-radius: 10px; box-shadow: 0 8px 28px rgba(0, 0, 0, .18);
+  max-height: min(60vh, 420px); overflow-y: auto; min-width: min(420px, 86vw); }
+.picker li { display: flex; align-items: center; gap: 8px; padding: 4px 8px; border-radius: 8px; cursor: pointer; }
+.picker li.active, .picker li[data-uid]:hover { background: color-mix(in srgb, var(--accent) 10%, transparent); }
+.picker .pk-main { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 8px; flex: 1; min-width: 0; }
+.picker .pk-sub { width: 100%; font-size: 12px; color: var(--muted); }
+.picker .chips { flex: none; }
+.picker .pk-more { cursor: default; color: var(--muted); font-size: 13px; padding: 8px; }
+@media (max-width: 640px) {
+  .picker .chips { display: none; }
+  .picker { min-width: 0; }
+}
+.picker .sprite { width: 60px; height: 50px; }
