@@ -1,0 +1,15 @@
+{
+  "name": "pokecatch-coach",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Recomendador de equipos para PokeCatch Online a partir de tu propia partida.",
+  "type": "module",
+  "scripts": {
+    "extract": "node tools/extract-game-data.mjs",
+    "test": "node --test test/*.test.js",
+    "serve": "python3 -m http.server 8080"
+  },
+  "devDependencies": {
+    "playwright": "^1.50.0"
+  }
+}

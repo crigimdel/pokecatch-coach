@@ -1,0 +1,311 @@
+// Motor de recomendaciones de PokeCatch Coach.
+//
+// Reproduce las fórmulas del propio juego (bundle v0.6.x), extraídas de su código:
+//  - Estadísticas:    Game.statsOf  -> floor((floor(2*base*L/100)+5) * mult * gusto)
+//  - PS máximos:      Game.maxHp    -> floor(ps * min(HP_LEVEL_MAX, 1+HP_LEVEL_SCALE*L/100) * HP_BOOST)
+//  - Daño esperado:   Adventure.ls  -> ((2L/5+2)*P*A/D/50+2) * precisión * STAB * eficacia * LEVEL_GAP^(ΔL)
+//  - Valor de counter: Adventure.counterParts (el que usa el juego para su equipo automático)
+//  - Equipo:          Adventure.counterTeam (voraz, con límite de legendarios)
+//  - Jefe mundial:    WorldBoss.power / autoTeam (solo cuenta la mayor de Ataque o At. Esp.)
+//  - Jefe del bloque: BlocBoss.bossAt (estadísticas del jefe por escalón)
+// Todo es puro: recibe los datos del juego (data/game.json) y la partida del jugador.
+
+const STATS = ['hp', 'atk', 'def', 'spa', 'spd', 'spe'];
+
+export function createEngine(game, save = null) {
+  const C = game.config;
+  const SP = game.species;
+  const MV = game.moves;
+  const TC = game.typeChart;
+  const blacklist = new Set(C.MOVE_BLACKLIST || []);
+
+  const sp = (id) => SP[id] || null;
+  const baseStats = (id) => Object.fromEntries(STATS.map((k, i) => [k, sp(id).s[i]]));
+  const bst = (id) => sp(id).s.reduce((a, b) => a + b, 0);
+  const isLegend = (id) => !!(sp(id)?.leg || sp(id)?.myth);
+
+  // --- Bonificación shiny ("Pokédex shiny" por región, Game.Ms / Ra) -------------
+  const shinyRegionBonus = {};
+  function shinyBonus(mon) {
+    if (!mon.shiny) return 0;
+    const sd = C.SHINY_DEX;
+    if (!(sd && sd.ON && mon.mine && save)) return C.SHINY_STAT_BONUS || 0;
+    const base = sp(mon.id)?.mega ?? mon.id;
+    const reg = sp(base)?.r;
+    if (!(reg in shinyRegionBonus)) {
+      const r = game.regions.find((x) => x.key === reg);
+      if (!r) shinyRegionBonus[reg] = 0;
+      else {
+        // Game.shinyDexIds: especies de la región sin legendarios, singulares ni las de misión de intercambio
+        const skip = new Set(C.SHINY_DEX_SKIP || []);
+        const ids = Object.keys(SP).map(Number)
+          .filter((id) => id >= r.dex[0] && id <= r.dex[1] && !SP[id].leg && !SP[id].myth && !skip.has(id));
+        // Game.shinyGot: la especie, o alguna de sus formas, capturada en shiny
+        const formsOf = {};
+        for (const [fid, s] of Object.entries(SP)) if (s.fb) (formsOf[s.fb] ||= []).push(fid);
+        const got = ids.filter((id) => save.dex?.[id]?.shiny || (formsOf[id] || []).some((f) => save.dex?.[f]?.shiny)).length;
+        const steps = sd.STEPS || 10;
+        const step = Math.min(steps, Math.floor((got * steps) / ids.length));
+        shinyRegionBonus[reg] = (step * (sd.MAX || 0)) / steps;
+      }
+    }
+    return shinyRegionBonus[reg];
+  }
+
+  // --- Gustos (TASTES.mult) -----------------------------------------------------------
+  function tasteEff(x) {
+    const T = C.TASTES;
+    const B = Math.min(Math.max(+x || 0, 0), T.MAX) / T.MAX;
+    return T.CAP * ((1 - T.LIN) * (1 - (1 - B) ** 2) + T.LIN * B);
+  }
+  function tasteMult(taste, stat) {
+    if (!taste || !(stat in C.TASTES.FLAVORS)) return 1;
+    return 1 + tasteEff(taste.up?.[stat] || 0) - (stat === taste.h ? C.TASTES.DIS0 : 0);
+  }
+
+  const rankOf = (m) => Math.min(C.RANK_MAX, Math.max(0, Math.floor(+m?.rank || 0)));
+  const statMult = (m) => (1 + shinyBonus(m)) * (m.statMult || 1) * C.RANK_STAT ** rankOf(m);
+
+  function statsOf(m) {
+    const b = baseStats(m.id), L = m.level, k = statMult(m);
+    const st = (s) => Math.floor((Math.floor((2 * b[s] * L) / 100) + 5) * k * (m.taste ? tasteMult(m.taste, s) : 1));
+    return { hp: Math.floor((Math.floor((2 * b.hp * L) / 100) + L + 10) * k), atk: st('atk'), def: st('def'), spa: st('spa'), spd: st('spd'), spe: st('spe') };
+  }
+
+  const hpLevel = (L) => Math.min(C.HP_LEVEL_MAX, 1 + (C.HP_LEVEL_SCALE * L) / 100);
+  const maxHp = (m) => Math.floor(statsOf(m).hp * hpLevel(m.level) * C.HP_BOOST * (m.hpMult || 1));
+
+  function effectiveness(type, defTypes) {
+    let e = 1;
+    for (const t of defTypes) e *= TC[type]?.[t] ?? 1;
+    return Math.min(C.TYPE_EFF_MAX, Math.max(C.TYPE_EFF_MIN, e));
+  }
+
+  // Movimientos que puede usar (Game.learnOf: aprendidos hasta su nivel, sin la lista negra ni los vetados)
+  function movesOf(m) {
+    if (m.moves) return m.moves.map((k) => [0, k]);
+    const all = sp(m.id).l;
+    const ban = Array.isArray(m.ban) ? m.ban : null;
+    if (!ban || !ban.length) return all;
+    const kept = all.filter(([, k]) => !ban.includes(k));
+    return kept.some(([lv, k]) => lv <= m.level && (MV[k]?.p || 0) > 0) ? kept : all;
+  }
+
+  // Daño esperado por golpe del mejor movimiento de `att` contra `def` (Adventure.ls)
+  function bestHit(att, def, only = null) {
+    const at = sp(att.id).t, dt = sp(def.id).t;
+    const sa = statsOf(att), sd = statsOf(def);
+    let best = 0, move = null;
+    for (const [lv, k] of only ? [[0, only]] : movesOf(att)) {
+      if (lv > att.level || (!only && !att.moves && blacklist.has(k))) continue;
+      const mv = MV[k];
+      const P = mv ? mv.p : 0;
+      if (P <= 0) continue;
+      const phys = mv.c === 'phys';
+      const raw = ((2 * att.level) / 5 + 2) * P * (phys ? sa.atk : sa.spa) / Math.max(1, phys ? sd.def : sd.spd) / 50 + 2;
+      const v = raw * (mv.a / 100) * (at.includes(mv.t) ? 1.5 : 1) * effectiveness(mv.t, dt);
+      if (v > best) { best = v; move = k; }
+    }
+    return { dmg: best * C.LEVEL_GAP ** (att.level - def.level), move };
+  }
+
+  // Movimientos ofensivos utilizables contra `def` (no inmune), en el orden en que los aprende
+  const rawEff = (type, defTypes) => defTypes.reduce((e, t) => e * (TC[type]?.[t] ?? 1), 1);
+  function usable(att, def, extra = () => true) {
+    const dt = sp(def.id).t;
+    return [...new Set(movesOf(att).filter(([lv, k]) => lv <= att.level && !blacklist.has(k) && MV[k] && MV[k].p > 0
+      && rawEff(MV[k].t, dt) !== 0 && extra(k)).map(([, k]) => k))];
+  }
+  // Adventure.wr: contraataque = el movimiento más flojo que no sea el principal (mejor si no es STAB)
+  function counterMove(boss, me, forced = null) {
+    if (forced && MV[forced] && rawEff(MV[forced].t, sp(me.id).t) !== 0) return forced;
+    const main = bestHit(boss, me).move;
+    const list = usable(boss, me, (k) => k !== main);
+    const bt = sp(boss.id).t;
+    const off = list.filter((k) => !bt.includes(MV[k].t));
+    const pick = (off.length ? off : list).sort((x, y) => MV[x].p - MV[y].p)[0];
+    return pick || main;
+  }
+  // Adventure.rr: en zonas legendarias sin contraataque fijo, el STAB de potencia mediana
+  function medianStab(boss, me) {
+    const bt = sp(boss.id).t;
+    const list = usable(boss, me, (k) => bt.includes(MV[k].t)).sort((x, y) => MV[x].p - MV[y].p);
+    return list.length ? list[(list.length - 1) >> 1] : counterMove(boss, me);
+  }
+
+  // Lo que pega un jefe (Adventure.Vs): golpe normal repartido + contraataque + ráfaga de rabia
+  const LZ = C.LEGEND_ZONE;
+  const zoneOf = (id) => (game.zones || []).find((z) => z.id === id) || null;
+  function bossIncoming(boss, me) {
+    const z = zoneOf(boss.id) || {};
+    const burstImmune = z.burst && MV[z.burst] && rawEff(MV[z.burst].t, sp(me.id).t) === 0;
+    const cm = z.id && !z.counter ? medianStab(boss, me) : counterMove(boss, me, z.counter);
+    const burst = z.burst && !burstImmune ? z.burst : bestHit(boss, me).move;
+    const hit = (k) => (k ? bestHit(boss, me, k).dmg : 0);
+    return bestHit(boss, me).dmg / C.TEAM_SIZE + LZ.COUNTER * hit(cm) + (C.TEAM_SIZE / LZ.RAGE) * LZ.BURST * hit(burst);
+  }
+
+  // Valor de un Pokémon propio contra un rival (Adventure.counterParts). Más alto = mejor.
+  function counter(mine, foe) {
+    const me = { ...mine, level: Math.min(mine.level, foe.level) };
+    const out = bestHit(me, foe);
+    const back = bestHit(foe, me);
+    const hp = maxHp(me);
+    const incoming = foe.boss ? bossIncoming(foe, me) : back.dmg;
+    const value = (out.dmg * hp) / Math.max(1, foe.boss ? incoming : Math.max(hp / 10, incoming));
+    return { value, move: out.move, dmg: out.dmg, foeMove: back.move, foeDmg: incoming, hp, survives: incoming > 0 ? hp / incoming : Infinity, level: me.level };
+  }
+
+  // --- Selección de equipo ----------------------------------------------------------------
+  // Un solo rival: Adventure.counterTeam (voraz por suma de valor, con tope de legendarios).
+  function teamVs(mons, foe, size, { legendCap = Infinity } = {}) {
+    const rows = mons.map((m) => ({ mon: m, ...counter(m, foe) })).sort((a, b) => b.value - a.value);
+    const team = [];
+    let legends = 0;
+    for (const r of rows) {
+      if (team.length >= size) break;
+      const leg = isLegend(r.mon.id);
+      if (leg && legends >= legendCap) continue;
+      team.push(r);
+      if (leg) legends++;
+    }
+    return { team, ranking: rows };
+  }
+
+  // Varios rivales (torre, entrenadores): voraz por cobertura. Cada rival cuenta lo que vale
+  // contra él el mejor miembro del equipo (normalizado), más un poco de valor medio.
+  function teamVsMany(mons, foes, size, { legendCap = Infinity } = {}) {
+    const grid = mons.map((m) => foes.map((f) => counter(m, f)));
+    const bestPer = foes.map((_, j) => Math.max(1e-9, ...grid.map((row) => row[j].value)));
+    const norm = grid.map((row) => row.map((c, j) => c.value / bestPer[j]));
+    const avg = norm.map((row) => row.reduce((a, b) => a + b, 0) / foes.length);
+    const chosen = [];
+    let legends = 0;
+    const score = (idxs) => {
+      let s = 0;
+      for (let j = 0; j < foes.length; j++) s += Math.max(0, ...idxs.map((i) => norm[i][j]));
+      return s + 0.1 * idxs.reduce((a, i) => a + avg[i], 0);
+    };
+    while (chosen.length < size && chosen.length < mons.length) {
+      let bi = -1, bs = -Infinity;
+      for (let i = 0; i < mons.length; i++) {
+        if (chosen.includes(i)) continue;
+        if (isLegend(mons[i].id) && legends >= legendCap) continue;
+        const s = score([...chosen, i]);
+        if (s > bs) { bs = s; bi = i; }
+      }
+      if (bi < 0) break;
+      chosen.push(bi);
+      if (isLegend(mons[bi].id)) legends++;
+    }
+    const covers = (i) => foes.map((f, j) => ({ foe: f, ...grid[i][j], norm: norm[i][j] }));
+    const team = chosen.map((i) => ({ mon: mons[i], avg: avg[i], vs: covers(i) }));
+    const ranking = mons.map((m, i) => ({ mon: m, avg: avg[i] })).sort((a, b) => b.avg - a.avg);
+    return { team, ranking };
+  }
+
+  // --- Jefe mundial (WorldBoss.power / autoTeam) ---------------------------------------
+  function wbPower(m) {
+    const b = baseStats(m.id);
+    const k = (m.shiny ? 1 + C.SHINY_STAT_BONUS : 1) * C.RANK_STAT ** rankOf(m);
+    const f = (x) => Math.floor((Math.floor((2 * x * m.level) / 100) + 5) * k);
+    return Math.max(f(b.atk), f(b.spa));
+  }
+  const beingOf = (m) => sp(m.id)?.b ?? (m.shiny ? 'shiny:' : 'mon:') + m.id;
+  const apart = (x, y) => (C.TEAM_APART || []).some(([a, list]) => (x.id === a && list.includes(y.id)) || (y.id === a && list.includes(x.id)));
+  function worldBossTeam(mons, { exclude = new Set() } = {}) {
+    const rows = mons.filter((m) => !exclude.has(m.uid)).map((m) => ({ mon: m, power: wbPower(m) })).sort((a, b) => b.power - a.power);
+    const seen = new Set(), team = [];
+    for (const r of rows) {
+      if (team.length >= C.WORLDBOSS.TEAM) break;
+      const k = beingOf(r.mon);
+      if (seen.has(k) || team.some((t) => apart(t.mon, r.mon))) continue;
+      seen.add(k);
+      team.push(r);
+    }
+    return { team, ranking: rows };
+  }
+
+  // --- Jefe del bloque (BlocBoss.bossAt + estimación de su simulación) --------------------
+  const blocSteps = (taste) => (taste === C.BLOC_BOSS.MULTI?.TASTE ? C.BLOC_BOSS.MULTI.STEPS : C.BLOC_BOSS.STEPS);
+  function blocBoss(id, step, taste) {
+    const B = C.BLOC_BOSS, x = blocSteps(taste)[step], b = baseStats(id);
+    const W = B.BST / bst(id), P = x.lv, D = C.RANK_STAT ** (x.r || 0);
+    const F = (s) => Math.floor((Math.floor((2 * b[s] * W * P) / 100) + 5) * D * (s === taste ? 1 + B.LIKE : 1));
+    const hp = Math.floor((Math.floor((2 * b.hp * W * P) / 100) + P + 10) * D);
+    return { id, level: P, rank: x.r || 0, stats: { atk: F('atk'), def: F('def'), spa: F('spa'), spd: F('spd'), spe: F('spe') }, hp: Math.round(hp * B.HP_K * (x.hp ?? 1)), moves: B.MOVES?.[id] || null };
+  }
+  const rawDmg = (L, P, A, D) => ((2 * L) / 5 + 2) * P * A / Math.max(1, D) / 50 + 2;
+  // Game.bestMoveAgainst: elige por potencia·precisión·STAB·eficacia·estadística base de ataque
+  function bestMoveAgainst(m, defTypes) {
+    const s = sp(m.id);
+    let best = null, bv = -1;
+    for (const [lv, k] of movesOf(m)) {
+      if (lv > m.level || blacklist.has(k)) continue;
+      const mv = MV[k];
+      if (!mv || mv.p <= 0) continue;
+      const v = mv.p * (mv.a / 100) * (s.t.includes(mv.t) ? 1.5 : 1) * effectiveness(mv.t, defTypes) * (mv.c === 'phys' ? s.s[1] : s.s[3]);
+      if (v > bv) { bv = v; best = k; }
+    }
+    return best;
+  }
+  function blocTeam(mons, bossId, step, taste) {
+    const B = C.BLOC_BOSS, boss = blocBoss(bossId, step, taste), bt = sp(bossId).t;
+    const bossMoves = (boss.moves || []).filter((k) => MV[k]);
+    const rows = mons.map((m) => {
+      const me = { ...m, level: Math.min(100, m.level) };
+      const st = statsOf(me), hp = maxHp(me);
+      const k = bestMoveAgainst(me, bt);
+      if (!k) return { mon: m, value: 0, dps: 0, move: null, hp, survives: 0 };
+      const mv = MV[k], phys = mv.c === 'phys';
+      const hit = rawDmg(me.level, mv.p, phys ? st.atk : st.spa, phys ? boss.stats.def : boss.stats.spd)
+        * (sp(m.id).t.includes(mv.t) ? 1.5 : 1) * Math.max(0.25, effectiveness(mv.t, bt)) * B.TEAM_K;
+      const dps = hit * (1 / B.HIT_S + B.SPECIAL_X / B.SPECIAL_S);
+      // Golpe medio del jefe contra este Pokémon (con su lista fija de movimientos)
+      const taken = bossMoves.length ? bossMoves.reduce((acc, bk) => {
+        const bm = MV[bk], bp = bm.c === 'phys';
+        const spread = (B.SPREAD || []).includes(bk);
+        return acc + rawDmg(boss.level, bm.p, bp ? boss.stats.atk : boss.stats.spa, bp ? st.def : st.spd)
+          * (bt.includes(bm.t) ? 1.5 : 1) * effectiveness(bm.t, sp(m.id).t) * (spread ? B.SPREAD_X : 1) * B.BOSS_K;
+      }, 0) / bossMoves.length : 1;
+      const survives = hp / Math.max(1, taken);
+      const alive = Math.min(B.RIPOSTE_S, survives * B.BOSS_S * B.TEAM * 0.5);
+      return { mon: m, value: dps * alive, dps, hit, move: k, hp, taken, survives };
+    }).sort((a, b) => b.value - a.value);
+    return { boss, team: rows.slice(0, B.TEAM), ranking: rows };
+  }
+
+  // --- Rivales -------------------------------------------------------------------------------
+  const RB = C.RAID?.BOSS;
+  function raidFoe(id) {
+    const ratio = RB ? RB.BST_REF / bst(id) : 1;
+    return { id, level: C.RAID?.LEVEL || 100, shiny: true, boss: true,
+      power: RB ? RB.POWER * ratio ** RB.POWER_EXP * (RB.ADJ?.[id] ?? 1) : 1,
+      hpPower: RB ? RB.HP * ratio ** RB.HP_EXP * (RB.ADJ?.[id] ?? 1) : 1 };
+  }
+  function zoneFoe(zone, tier = 0) {
+    const k = tier ? zone.elite?.[tier - 1] : { hp: zone.hp ?? LZ.HP, power: zone.power ?? LZ.POWER };
+    return { id: zone.id, level: zone.level || 100, boss: true, elite: tier || 0, power: k?.power ?? 1, hpPower: k?.hp ?? 1 };
+  }
+  function towerLevel(floor) {
+    const T = C.TOWER;
+    return Math.min(T.LEVEL_MAX, Math.floor(T.LEVEL_START + (floor - 1) * T.LEVEL_STEP));
+  }
+  function towerPool(types, maxDex = 721) {
+    return Object.entries(SP).map(([id, s]) => ({ id: +id, s }))
+      .filter(({ id, s }) => id <= maxDex && !s.leg && !s.myth && !s.baby && !s.evo && s.t.some((t) => types.includes(t)))
+      .map(({ id }) => id);
+  }
+
+  return {
+    statsOf, maxHp, effectiveness, bestHit, counter, teamVs, teamVsMany, wbPower, worldBossTeam,
+    blocBoss, blocSteps, blocTeam, raidFoe, zoneFoe, towerLevel, towerPool, isLegend, shinyBonus, species: sp,
+  };
+}
+
+// Pokémon propios de la partida, listos para el motor.
+export function monsFromSave(save) {
+  if (!save || !Array.isArray(save.mons)) throw new Error('La partida no tiene la lista de Pokémon ("mons").');
+  if (save.mons.some((m) => Array.isArray(m))) throw new Error('Esta partida está en formato comprimido; expórtala de nuevo desde el juego.');
+  return save.mons.map((m) => ({ ...m, mine: true }));
+}

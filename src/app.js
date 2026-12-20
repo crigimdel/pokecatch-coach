@@ -1,0 +1,387 @@
+import { createEngine, monsFromSave } from './engine.js';
+
+const GAME_ORIGIN = 'https://pokecatch-online.app';
+const SAVE_KEY = 'pokecatch-coach-save';
+const MSG_READY = 'pokecatch-coach:listo';
+const MSG_SAVE = 'pokecatch-coach:partida';
+
+const TYPE_ES = {
+  normal: ['Normal', '#9fa19f'], fire: ['Fuego', '#e62829'], water: ['Agua', '#2980ef'], grass: ['Planta', '#3fa129'],
+  electric: ['Eléctrico', '#d4a800'], ice: ['Hielo', '#3dcef3'], fighting: ['Lucha', '#ff8000'], poison: ['Veneno', '#9141cb'],
+  ground: ['Tierra', '#915121'], flying: ['Volador', '#81b9ef'], psychic: ['Psíquico', '#ef4179'], bug: ['Bicho', '#91a119'],
+  rock: ['Roca', '#afa981'], ghost: ['Fantasma', '#704170'], dragon: ['Dragón', '#5060e1'], dark: ['Siniestro', '#624d4e'],
+  steel: ['Acero', '#60a1b8'], fairy: ['Hada', '#ef70ef'],
+};
+
+const $ = (sel) => document.querySelector(sel);
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const fmt = (n, d = 0) => (Number.isFinite(n) ? n.toLocaleString('es-ES', { maximumFractionDigits: d, minimumFractionDigits: d }) : '∞');
+
+let GAME = null;
+let SAVE = null;
+let E = null;
+let MONS = [];
+let DAY = null;
+let currentTab = 'raids';
+
+// --------------------------------------------------------------------------------------------
+// Arranque
+
+async function boot() {
+  setupBookmarklet();
+  setupUpload();
+  listenForGame();
+  try {
+    GAME = await (await fetch('data/game.json')).json();
+    $('#game-version').textContent = `(v${GAME.version})`;
+  } catch (e) {
+    $('#boot').textContent = 'No se han podido cargar los datos del juego (data/game.json).';
+    return;
+  }
+  $('#boot').hidden = true;
+  const stored = localStorage.getItem(SAVE_KEY);
+  if (stored) {
+    try { useSave(JSON.parse(stored), false); return; } catch { localStorage.removeItem(SAVE_KEY); }
+  }
+  showOnboarding();
+}
+
+function showOnboarding() {
+  $('#onboarding').hidden = false;
+  $('#app').hidden = true;
+  $('#trainer').hidden = true;
+}
+
+// --------------------------------------------------------------------------------------------
+// Carga de la partida: marcador (postMessage desde el juego) o archivo
+
+function setupBookmarklet() {
+  const coach = location.href.split('#')[0];
+  const code = `(()=>{var C=${JSON.stringify(coach)};if(location.hostname!=='pokecatch-online.app'){alert('Abre primero pokecatch-online.app y pulsa este marcador allí.');return}`
+    + `var s=localStorage.getItem('gachamon-save-v1');if(!s){alert('No encuentro tu partida en este navegador: inicia sesión en el juego y espera a que cargue.');return}`
+    + `var w=window.open(C+'#desde-juego','pokecatch-coach'),o=new URL(C).origin,f=function(e){if(e.source===w&&e.data==='${MSG_READY}'){w.postMessage({tipo:'${MSG_SAVE}',save:s},o);removeEventListener('message',f)}};addEventListener('message',f)})()`;
+  const a = $('#bookmarklet');
+  a.href = 'javascript:' + encodeURIComponent(code);
+  a.addEventListener('click', (e) => { e.preventDefault(); alert('Arrastra este botón a tu barra de marcadores y púlsalo estando en el juego.'); });
+}
+
+function listenForGame() {
+  window.addEventListener('message', (e) => {
+    if (e.origin !== GAME_ORIGIN || !e.data || e.data.tipo !== MSG_SAVE) return;
+    try {
+      useSave(JSON.parse(e.data.save), true);
+      history.replaceState(null, '', location.pathname + location.search);
+    } catch (err) {
+      loadError('La partida recibida no es válida: ' + err.message);
+    }
+  });
+  if (location.hash === '#desde-juego' && window.opener) {
+    let tries = 0;
+    const ping = setInterval(() => {
+      if (SAVE && tries > 2) return clearInterval(ping);
+      try { window.opener.postMessage(MSG_READY, GAME_ORIGIN); } catch {}
+      if (++tries > 40) clearInterval(ping);
+    }, 300);
+  }
+}
+
+function setupUpload() {
+  const drop = $('#drop'), file = $('#file');
+  const read = (f) => f && f.text().then((t) => useSave(JSON.parse(t), true)).catch((err) => loadError('No he podido leer el archivo: ' + err.message));
+  file.addEventListener('change', () => read(file.files[0]));
+  drop.addEventListener('dragover', (e) => { e.preventDefault(); drop.classList.add('over'); });
+  drop.addEventListener('dragleave', () => drop.classList.remove('over'));
+  drop.addEventListener('drop', (e) => { e.preventDefault(); drop.classList.remove('over'); read(e.dataTransfer.files[0]); });
+}
+
+function loadError(msg) {
+  const el = $('#load-error');
+  el.textContent = msg;
+  el.hidden = false;
+}
+
+function useSave(save, persist) {
+  if (!GAME) throw new Error('Los datos del juego aún no han cargado');
+  const mons = monsFromSave(save).filter((m) => GAME.species[m.id]);
+  SAVE = save;
+  MONS = mons;
+  E = createEngine(GAME, SAVE);
+  if (persist) {
+    try { localStorage.setItem(SAVE_KEY, JSON.stringify(save)); } catch {}
+  }
+  $('#onboarding').hidden = true;
+  $('#load-error').hidden = true;
+  $('#app').hidden = false;
+  renderTrainer();
+  renderTabs();
+  loadDayFile().then(() => render());
+  render();
+}
+
+function renderTrainer() {
+  const t = SAVE.trainer || {};
+  const shinies = MONS.filter((m) => m.shiny).length;
+  const updated = SAVE.updatedAt ? new Date(SAVE.updatedAt).toLocaleString('es-ES', { dateStyle: 'short', timeStyle: 'short' }) : '—';
+  const el = $('#trainer');
+  el.hidden = false;
+  el.innerHTML = `<span><b>${esc(t.name || 'Entrenador')}</b>${t.tag ? ' #' + esc(t.tag) : ''}</span>
+    <span>${fmt(MONS.length)} Pokémon · <span class="shiny">${fmt(shinies)} ★</span></span>
+    <span class="muted">Partida del ${esc(updated)}</span>
+    <button class="link" id="forget">Olvidar partida</button>`;
+  $('#forget').addEventListener('click', () => {
+    localStorage.removeItem(SAVE_KEY);
+    SAVE = null; MONS = []; E = null;
+    showOnboarding();
+  });
+}
+
+// --------------------------------------------------------------------------------------------
+// Archivo diario público del juego (raids, mega-raid, jefe del bloque)
+
+const parisDay = (d = new Date()) => new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Paris', year: 'numeric', month: '2-digit', day: '2-digit' }).format(d);
+
+async function loadDayFile() {
+  if (DAY || !GAME.config.DAY_FILE) return;
+  for (const offset of [0, -1]) {
+    const day = parisDay(new Date(Date.now() + offset * 864e5));
+    try {
+      const r = await fetch(GAME.config.DAY_FILE + day + '.json', { cache: 'no-cache' });
+      if (r.ok) { DAY = await r.json(); DAY.today = day; return; }
+    } catch {}
+  }
+  DAY = { failed: true };
+}
+
+// --------------------------------------------------------------------------------------------
+// Pestañas
+
+const TABS = [
+  ['raids', 'Raids de hoy'],
+  ['mega', 'Mega-raid'],
+  ['bloc', 'Jefe del bloque'],
+  ['wb', 'Jefe mundial'],
+  ['tower', 'Torre'],
+  ['zones', 'Legendarios y Élite'],
+  ['custom', 'Cualquier Pokémon'],
+];
+
+function renderTabs() {
+  const nav = $('#tabs');
+  nav.innerHTML = TABS.map(([k, label]) => `<button role="tab" data-tab="${k}" aria-selected="${k === currentTab}">${label}</button>`).join('');
+  nav.querySelectorAll('button').forEach((b) => b.addEventListener('click', () => {
+    currentTab = b.dataset.tab;
+    nav.querySelectorAll('button').forEach((x) => x.setAttribute('aria-selected', x === b));
+    render();
+  }));
+}
+
+function render() {
+  if (!E) return;
+  const panel = $('#panel');
+  const views = { raids: viewRaids, mega: viewMega, bloc: viewBloc, wb: viewWorldBoss, tower: viewTower, zones: viewZones, custom: viewCustom };
+  panel.innerHTML = '';
+  views[currentTab](panel);
+}
+
+// --------------------------------------------------------------------------------------------
+// Piezas de interfaz
+
+const spName = (id) => GAME.species[id]?.n || `#${id}`;
+const moveName = (k) => (k && GAME.moves[k] ? GAME.moves[k].n : '—');
+const typeChip = (t) => `<span class="type" style="background:${TYPE_ES[t]?.[1] || '#888'}">${TYPE_ES[t]?.[0] || t}</span>`;
+const typesOf = (id) => `<span class="chips">${(GAME.species[id]?.t || []).map(typeChip).join('')}</span>`;
+const monLabel = (m) => `${esc(spName(m.id))}${m.shiny ? ' <span class="shiny" title="Shiny">★</span>' : ''}`;
+const extras = (m) => [m.rank ? `Rango ${m.rank}` : '', m.fav ? 'Favorito' : ''].filter(Boolean).map((x) => `<span class="tag">${x}</span>`).join(' ');
+
+function foeCard(id, { level, title, tags = [], note = '' }) {
+  return `<div class="card"><div class="foe">
+    <div><div class="muted">${esc(title)}</div><div class="name">${esc(spName(id))}</div></div>
+    ${typesOf(id)}<span class="tag">Nv. ${level}</span>${tags.map((t) => `<span class="tag">${esc(t)}</span>`).join('')}
+  </div>${note ? `<p class="note">${note}</p>` : ''}</div>`;
+}
+
+function counterCards(team, foe) {
+  const maxV = Math.max(...team.map((r) => r.value), 1e-9);
+  return `<div class="grid">${team.map((r, i) => `<div class="mon">
+      <div class="head"><span class="nm"><span class="rank-badge">${i + 1}</span>${monLabel(r.mon)}</span><span class="lv">Nv. ${r.mon.level}</span></div>
+      ${typesOf(r.mon.id)} ${extras(r.mon)}
+      <dl>
+        <dt>Ataque</dt><dd>${esc(moveName(r.move))}</dd>
+        <dt>Daño/golpe</dt><dd>${fmt(r.dmg)} PS</dd>
+        <dt>Aguanta</dt><dd>${r.survives === Infinity ? 'sin daño' : '~' + fmt(r.survives, 1) + ' golpes'}</dd>
+        <dt>Valor</dt><dd><div class="bar"><i style="width:${(100 * r.value / maxV).toFixed(0)}%"></i></div></dd>
+      </dl></div>`).join('')}</div>`;
+}
+
+function rankingTable(rows, cols, limit = 30) {
+  return `<details class="more"><summary>Ver los ${Math.min(limit, rows.length)} mejores de tu colección</summary><div class="table-wrap"><table>
+    <thead><tr><th>#</th><th>Pokémon</th><th class="num">Nv.</th>${cols.map((c) => `<th class="${c.num ? 'num' : ''}">${c.h}</th>`).join('')}</tr></thead>
+    <tbody>${rows.slice(0, limit).map((r, i) => `<tr><td>${i + 1}</td><td>${monLabel(r.mon)}</td><td class="num">${r.mon.level}</td>${cols.map((c) => `<td class="${c.num ? 'num' : ''}">${c.v(r)}</td>`).join('')}</tr>`).join('')}</tbody>
+  </table></div></details>`;
+}
+
+const counterCols = [
+  { h: 'Ataque', v: (r) => esc(moveName(r.move)) },
+  { h: 'Daño/golpe', num: true, v: (r) => fmt(r.dmg) },
+  { h: 'Aguanta', num: true, v: (r) => (r.survives === Infinity ? '∞' : fmt(r.survives, 1)) },
+  { h: 'Valor', num: true, v: (r) => fmt(r.value) },
+];
+
+function counterSection(panel, foe, size, { title, tags, note, legendCap } = {}) {
+  const { team, ranking } = E.teamVs(MONS, foe, size, { legendCap });
+  panel.insertAdjacentHTML('beforeend', foeCard(foe.id, { level: foe.level, title, tags, note })
+    + `<div class="card"><h3>Tu mejor equipo (${team.length})</h3>${counterCards(team, foe)}${rankingTable(ranking, counterCols)}
+       <p class="note">«Valor» es la puntuación que usa el propio juego para su equipo automático: daño que haces × lo que aguantas frente a lo que te hace el rival.</p></div>`);
+}
+
+function dayMissing(panel) {
+  panel.insertAdjacentHTML('beforeend', `<div class="card">${DAY?.failed
+    ? '<p class="warn">No he podido descargar el archivo diario del juego. Prueba a recargar más tarde.</p>'
+    : '<p class="muted">Descargando el archivo diario del juego…</p>'}</div>`);
+}
+
+// --------------------------------------------------------------------------------------------
+// Vistas
+
+function viewRaids(panel) {
+  if (!DAY || DAY.failed || !DAY.raids) return dayMissing(panel);
+  const today = DAY.today;
+  const bosses = DAY.raids.days?.[today] || DAY.raids.days?.[DAY.day] || {};
+  const regs = GAME.regions.filter((r) => bosses[r.key] != null);
+  if (!regs.length) return panel.insertAdjacentHTML('beforeend', '<div class="card"><p class="muted">Hoy no hay jefes de raid publicados.</p></div>');
+  const pick = panel.dataset.reg && bosses[panel.dataset.reg] ? panel.dataset.reg : (SAVE.dayDraw?.reg && bosses[SAVE.dayDraw.reg] ? SAVE.dayDraw.reg : regs[0].key);
+  panel.insertAdjacentHTML('beforeend', `<div class="controls"><label>Región<select id="reg">${regs.map((r) => `<option value="${r.key}" ${r.key === pick ? 'selected' : ''}>${esc(r.name)} — ${esc(spName(bosses[r.key]))}</option>`).join('')}</select></label></div>`);
+  $('#reg').addEventListener('change', (e) => { panel.dataset.reg = e.target.value; render(); });
+  const id = bosses[pick];
+  const foe = E.raidFoe(id);
+  const mine = GAME.config.RAID?.MINE || 2;
+  counterSection(panel, foe, mine, {
+    title: `Jefe de raid de hoy (${today})`, tags: ['Shiny', 'Jefe'],
+    note: `En la raid llevas ${mine} Pokémon tuyos (más los de tus aliados), así que te propongo los ${mine} mejores. Más abajo tienes la lista completa.`,
+  });
+}
+
+function viewMega(panel) {
+  if (!DAY || DAY.failed || !DAY.mega) return dayMissing(panel);
+  const weeks = [['Esta semana', DAY.mega], ['La próxima semana', DAY.megaNext]].filter(([, w]) => w?.boss);
+  const sel = panel.dataset.week ? +panel.dataset.week : 0;
+  panel.insertAdjacentHTML('beforeend', `<div class="controls"><label>Semana<select id="week">${weeks.map(([l, w], i) => `<option value="${i}" ${i === sel ? 'selected' : ''}>${l} (${esc(w.week)}) — ${esc(spName(w.boss))}</option>`).join('')}</select></label></div>`);
+  $('#week').addEventListener('change', (e) => { panel.dataset.week = e.target.value; render(); });
+  const w = weeks[sel]?.[1];
+  if (!w || !GAME.species[w.boss]) return panel.insertAdjacentHTML('beforeend', '<div class="card"><p class="muted">No conozco a este jefe.</p></div>');
+  counterSection(panel, { id: w.boss, level: 100, boss: true }, 6, {
+    title: 'Mega-raid semanal', tags: ['Jefe'],
+    note: 'El juego no publica todos los ajustes de la mega-raid; el cálculo usa las reglas generales de los jefes.',
+  });
+}
+
+function viewBloc(panel) {
+  if (!DAY || DAY.failed || !DAY.bloc) return dayMissing(panel);
+  const { boss, taste } = DAY.bloc;
+  const steps = E.blocSteps(taste);
+  const last = SAVE.bloc?.last?.step;
+  const step = panel.dataset.step != null ? +panel.dataset.step : Math.min(steps.length - 1, Number.isFinite(last) ? last : 0);
+  panel.insertAdjacentHTML('beforeend', `<div class="controls"><label>Escalón del jefe<select id="step">${steps.map((s, i) => `<option value="${i}" ${i === step ? 'selected' : ''}>${i + 1} — Nv. ${s.lv}${s.r ? ' · rango ' + s.r : ''}</option>`).join('')}</select></label></div>`);
+  $('#step').addEventListener('change', (e) => { panel.dataset.step = e.target.value; render(); });
+  const r = E.blocTeam(MONS, boss, step, taste);
+  const tasteTxt = taste === 'all' ? 'todos los gustos' : `le gusta ${taste}`;
+  const bestTxt = SAVE.bloc?.best ? ` Tu mejor marca: escalón ${SAVE.bloc.best}.` : '';
+  panel.insertAdjacentHTML('beforeend', foeCard(boss, { level: r.boss.level, title: `Jefe del bloque de hoy (${DAY.bloc.day})`, tags: [`${fmt(r.boss.hp)} PS`, tasteTxt],
+    note: `Movimientos del jefe: ${(r.boss.moves || []).map(moveName).map(esc).join(', ') || '—'}.${bestTxt}` })
+    + `<div class="card"><h3>Tu mejor equipo (${r.team.length})</h3><div class="grid">${r.team.map((x, i) => `<div class="mon">
+        <div class="head"><span class="nm"><span class="rank-badge">${i + 1}</span>${monLabel(x.mon)}</span><span class="lv">Nv. ${x.mon.level}</span></div>
+        ${typesOf(x.mon.id)} ${extras(x.mon)}
+        <dl><dt>Ataque</dt><dd>${esc(moveName(x.move))}</dd><dt>Daño/golpe</dt><dd>${fmt(x.hit)} PS</dd><dt>Aguanta</dt><dd>~${fmt(x.survives, 1)} golpes</dd></dl></div>`).join('')}</div>
+      ${rankingTable(r.ranking, [
+        { h: 'Ataque', v: (x) => esc(moveName(x.move)) },
+        { h: 'Daño/golpe', num: true, v: (x) => fmt(x.hit) },
+        { h: 'Daño/s', num: true, v: (x) => fmt(x.dps) },
+        { h: 'Aguanta', num: true, v: (x) => fmt(x.survives, 1) },
+      ])}
+      <p class="note">El jefe del bloque se pelea con ${GAME.config.BLOC_BOSS.TEAM} Pokémon. El orden combina el daño por segundo contra el jefe con lo que aguanta cada uno sus ataques (estimación de la simulación del juego).</p></div>`);
+}
+
+function viewWorldBoss(panel) {
+  const used = new Set(Object.keys(SAVE.wb?.used || {}));
+  const { team, ranking } = E.worldBossTeam(MONS, { exclude: used });
+  panel.insertAdjacentHTML('beforeend', `<div class="card"><h2>Jefe mundial</h2>
+    <p>Contra el jefe mundial el tipo no importa: el daño de cada Pokémon es su <strong>Ataque o Ataque Especial más alto</strong> (con el bonus shiny y el de rango). El juego no deja repetir la misma especie en el equipo.</p></div>
+    <div class="card"><h3>Tu mejor equipo (${team.length})</h3><div class="grid">${team.map((r, i) => `<div class="mon">
+      <div class="head"><span class="nm"><span class="rank-badge">${i + 1}</span>${monLabel(r.mon)}</span><span class="lv">Nv. ${r.mon.level}</span></div>
+      ${typesOf(r.mon.id)} ${extras(r.mon)}<dl><dt>Potencia</dt><dd>${fmt(r.power)}</dd></dl></div>`).join('')}</div>
+      ${rankingTable(ranking, [{ h: 'Potencia', num: true, v: (r) => fmt(r.power) }])}
+      ${used.size ? `<p class="note">He quitado ${used.size} Pokémon que ya atacaron hoy.</p>` : ''}</div>`);
+}
+
+function viewTower(panel) {
+  const T = GAME.config.TOWER;
+  const top = SAVE.tower?.top || 0;
+  const floor = panel.dataset.floor ? +panel.dataset.floor : top + 1;
+  const t1 = panel.dataset.t1 || 'dragon', t2 = panel.dataset.t2 || '';
+  const typeOpts = (sel, empty) => (empty ? '<option value="">—</option>' : '') + GAME.types.map((t) => `<option value="${t}" ${t === sel ? 'selected' : ''}>${TYPE_ES[t]?.[0] || t}</option>`).join('');
+  panel.insertAdjacentHTML('beforeend', `<div class="controls">
+      <label>Planta<input type="number" id="floor" min="1" max="999" value="${floor}"></label>
+      <label>Tipo de la planta<select id="t1">${typeOpts(t1)}</select></label>
+      <label>Segundo tipo<select id="t2">${typeOpts(t2, true)}</select></label>
+    </div>`);
+  const upd = () => { panel.dataset.floor = $('#floor').value; panel.dataset.t1 = $('#t1').value; panel.dataset.t2 = $('#t2').value; render(); };
+  ['#floor', '#t1', '#t2'].forEach((s) => $(s).addEventListener('change', upd));
+  const level = E.towerLevel(Math.max(1, floor));
+  const types = [t1, t2].filter(Boolean);
+  const pool = E.towerPool(types);
+  const foes = pool.map((id) => ({ id, level }));
+  const { team, ranking } = E.teamVsMany(MONS, foes, GAME.config.TEAM_SIZE);
+  const worst = (r) => r.vs.reduce((a, b) => (b.norm < a.norm ? b : a));
+  panel.insertAdjacentHTML('beforeend', `<div class="card"><h2>Torre · planta ${floor}</h2>
+      <p>Rivales de nivel <strong>${level}</strong> con tipo ${types.map(typeChip).join(' ')}: ${pool.length} especies posibles (formas finales, sin legendarios). Tu récord: planta ${top}.</p></div>
+    <div class="card"><h3>Equipo con mejor cobertura (${team.length})</h3><div class="grid">${team.map((r, i) => {
+      const w = worst(r);
+      return `<div class="mon"><div class="head"><span class="nm"><span class="rank-badge">${i + 1}</span>${monLabel(r.mon)}</span><span class="lv">Nv. ${r.mon.level}</span></div>
+        ${typesOf(r.mon.id)} ${extras(r.mon)}
+        <dl><dt>Eficacia media</dt><dd><div class="bar"><i style="width:${(100 * r.avg).toFixed(0)}%"></i></div></dd>
+        <dt>Peor rival</dt><dd>${esc(spName(w.foe.id))}</dd></dl></div>`;
+    }).join('')}</div>
+    ${rankingTable(ranking, [{ h: 'Eficacia media', num: true, v: (r) => fmt(100 * r.avg) + ' %' }])}
+    <p class="note">Las plantas de la torre sacan 3 rivales al azar de esta lista cada semana, así que el equipo busca cubrir a todos: cada rival cuenta lo que vale contra él tu mejor Pokémon del equipo.</p></div>`);
+}
+
+function viewZones(panel) {
+  const zones = [...GAME.zones].sort((a, b) => GAME.regions.findIndex((r) => r.key === a.region) - GAME.regions.findIndex((r) => r.key === b.region) || a.id - b.id);
+  const eliteDone = SAVE.elite || {};
+  const zid = panel.dataset.zone ? +panel.dataset.zone : (+Object.keys(eliteDone)[0] || zones[0].id);
+  const tier = panel.dataset.tier ? +panel.dataset.tier : 0;
+  panel.insertAdjacentHTML('beforeend', `<div class="controls">
+    <label>Legendario<select id="zone">${zones.map((z) => `<option value="${z.id}" ${z.id === zid ? 'selected' : ''}>${esc(spName(z.id))} — ${esc(z.zone || '')} (${esc(GAME.regions.find((r) => r.key === z.region)?.name || z.region)})</option>`).join('')}</select></label>
+    <label>Dificultad<select id="tier"><option value="0">Zona legendaria</option>${[1, 2, 3, 4, 5].map((t) => `<option value="${t}" ${t === tier ? 'selected' : ''}>Élite ${['I', 'II', 'III', 'IV', 'V'][t - 1]}</option>`).join('')}</select></label>
+  </div>`);
+  $('#zone').addEventListener('change', (e) => { panel.dataset.zone = e.target.value; render(); });
+  $('#tier').addEventListener('change', (e) => { panel.dataset.tier = e.target.value; render(); });
+  const z = zones.find((x) => x.id === zid);
+  const foe = E.zoneFoe(z, tier);
+  const cap = tier ? GAME.config.ELITE?.LEGENDS ?? 1 : Infinity;
+  counterSection(panel, foe, GAME.config.TEAM_SIZE, {
+    title: tier ? `Élite ${['I', 'II', 'III', 'IV', 'V'][tier - 1]}` : 'Zona legendaria', tags: ['Jefe', z.burst ? `Ráfaga: ${moveName(z.burst)}` : ''].filter(Boolean),
+    legendCap: cap,
+    note: tier ? `En la Élite solo puedes llevar ${cap} legendario${cap === 1 ? '' : 's'}; el equipo ya lo respeta.` : '',
+  });
+}
+
+function viewCustom(panel) {
+  const ids = Object.keys(GAME.species).map(Number).sort((a, b) => a - b);
+  const id = panel.dataset.id ? +panel.dataset.id : 150;
+  const level = panel.dataset.level ? +panel.dataset.level : 100;
+  const boss = panel.dataset.boss === '1';
+  panel.insertAdjacentHTML('beforeend', `<div class="controls">
+    <label>Pokémon rival<input id="sp" list="sp-list" value="${esc(spName(id))}" autocomplete="off"></label>
+    <datalist id="sp-list">${ids.map((i) => `<option value="${esc(spName(i))}"></option>`).join('')}</datalist>
+    <label>Nivel<input type="number" id="lvl" min="1" max="100" value="${level}"></label>
+    <label class="check"><input type="checkbox" id="boss" ${boss ? 'checked' : ''}> Es un jefe</label>
+  </div>`);
+  const byName = new Map(ids.map((i) => [spName(i).toLowerCase(), i]));
+  $('#sp').addEventListener('change', (e) => { const v = byName.get(e.target.value.trim().toLowerCase()); if (v) { panel.dataset.id = v; render(); } });
+  $('#lvl').addEventListener('change', (e) => { panel.dataset.level = Math.max(1, Math.min(100, +e.target.value || 100)); render(); });
+  $('#boss').addEventListener('change', (e) => { panel.dataset.boss = e.target.checked ? '1' : '0'; render(); });
+  counterSection(panel, { id, level, boss }, GAME.config.TEAM_SIZE, { title: 'Rival elegido', tags: boss ? ['Jefe'] : [] });
+}
+
+boot();

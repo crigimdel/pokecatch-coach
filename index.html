@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>PokeCatch Coach</title>
+  <meta name="description" content="Recomendador de equipos para PokeCatch Online a partir de tu propia partida.">
+  <link rel="stylesheet" href="styles.css">
+  <script type="module" src="src/app.js"></script>
+</head>
+<body>
+  <header class="top">
+    <div class="wrap top-row">
+      <h1>PokeCatch <span>Coach</span></h1>
+      <div id="trainer" class="trainer" hidden></div>
+    </div>
+  </header>
+
+  <main class="wrap">
+    <section id="onboarding" class="card onboarding" hidden>
+      <h2>Carga tu partida en un clic</h2>
+      <ol class="steps">
+        <li>
+          <strong>Arrastra este botón a tu barra de marcadores</strong> (si no la ves: <kbd>Ctrl</kbd>+<kbd>Mayús</kbd>+<kbd>B</kbd>, o <kbd>⌘</kbd>+<kbd>Mayús</kbd>+<kbd>B</kbd> en Mac):
+          <p><a id="bookmarklet" class="bookmarklet" href="#">📥 PokeCatch Coach</a></p>
+        </li>
+        <li>Abre <a href="https://pokecatch-online.app/" target="_blank" rel="noopener">pokecatch-online.app</a>, inicia sesión y espera a que cargue tu partida.</li>
+        <li>Pulsa el marcador <strong>📥 PokeCatch Coach</strong>: se abrirá esta página con tu partida cargada.</li>
+      </ol>
+      <p class="muted">Tu partida solo se procesa en tu navegador: no se envía a ningún servidor ni se pide ninguna contraseña. El marcador lee la copia que el juego guarda en tu navegador y se la pasa a esta página.</p>
+      <details class="alt">
+        <summary>¿Prefieres subir el archivo?</summary>
+        <p>En el juego, abre la consola (<kbd>F12</kbd> → <em>Console</em>), pega esto y pulsa Intro:</p>
+        <pre><code>const d=localStorage.getItem('gachamon-save-v1'),a=document.createElement('a');a.href=URL.createObjectURL(new Blob([d],{type:'application/json'}));a.download='pokecatch-save.json';a.click();</code></pre>
+        <label class="drop" id="drop">
+          <input type="file" id="file" accept=".json,application/json">
+          <span>Suelta aquí <code>pokecatch-save.json</code> o haz clic para elegirlo</span>
+        </label>
+      </details>
+      <p id="load-error" class="error" hidden></p>
+    </section>
+
+    <section id="app" hidden>
+      <nav class="tabs" id="tabs" role="tablist"></nav>
+      <div id="panel"></div>
+    </section>
+
+    <p id="boot" class="muted">Cargando datos del juego…</p>
+  </main>
+
+  <footer class="wrap foot muted">
+    <p>Proyecto de fans, sin relación con PokeCatch Online ni con The Pokémon Company. Los cálculos reproducen las fórmulas del juego <span id="game-version"></span>; el resultado real puede variar por el azar de cada combate.</p>
+  </footer>
+</body>
+</html>
