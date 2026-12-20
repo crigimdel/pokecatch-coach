@@ -1,5 +1,5 @@
-import { createEngine, monsFromSave } from './engine.js?v=20261220d';
-import { createRealSim } from './realsim.js?v=20261220d';
+import { createEngine, monsFromSave } from './engine.js?v=20261220e';
+import { createRealSim } from './realsim.js?v=20261220e';
 
 const GAME_ORIGIN = 'https://pokecatch-online.app';
 const SAVE_KEY = 'pokecatch-coach-save';
@@ -456,11 +456,29 @@ const tierName = (t) => (t ? `Élite ${TIER_ROMAN[t - 1]}` : 'Zona legendaria');
 const zoneRules = (tier) => ({ legendCap: tier ? GAME.config.ELITE?.LEGENDS ?? 1 : Infinity });
 const regionName = (k) => GAME.regions.find((r) => r.key === k)?.name || k;
 const sortedZones = () => [...GAME.zones].sort((a, b) => GAME.regions.findIndex((r) => r.key === a.region) - GAME.regions.findIndex((r) => r.key === b.region) || a.id - b.id);
-const ZONE_GROUPS = [['zone', 'Zonas legendarias'], ['roam', 'Legendarios errantes'], ['mega', 'Megas legendarias']];
-const zoneOptions = (zid) => ZONE_GROUPS.map(([kind, label]) => {
-  const zs = sortedZones().filter((z) => (z.kind || 'zone') === kind);
-  return zs.length ? `<optgroup label="${label}">${zs.map((z) => `<option value="${z.id}" ${z.id === zid ? 'selected' : ''}>${esc(spName(z.id))} · ${esc(z.zone || '')}, ${esc(regionName(z.region))}</option>`).join('')}</optgroup>` : '';
-}).join('');
+// Selector de legendario: pestañas por región y, dentro, un botón por legendario.
+const KIND_TAG = { roam: 'Errante', mega: 'Mega' };
+const KIND_ORDER = { zone: 0, roam: 1, mega: 2 };
+function zonePicker(zid) {
+  const sel = GAME.zones.find((z) => z.id === zid) || sortedZones()[0];
+  const regs = GAME.regions.filter((r) => GAME.zones.some((z) => z.region === r.key));
+  const list = GAME.zones.filter((z) => z.region === sel.region)
+    .sort((a, b) => KIND_ORDER[a.kind || 'zone'] - KIND_ORDER[b.kind || 'zone'] || a.id - b.id);
+  return `<div class="zone-picker">
+    <div class="subtabs" role="tablist" aria-label="Región">${regs.map((r) => `<button type="button" role="tab" data-reg="${r.key}" aria-selected="${r.key === sel.region}">${esc(r.name)}</button>`).join('')}</div>
+    <div class="zone-list">${list.map((z) => `<button type="button" class="zone-btn" data-zone="${z.id}" aria-pressed="${z.id === sel.id}">
+      <b>${esc(spName(z.id))}</b><span>${esc(z.zone || '')}${KIND_TAG[z.kind] ? ` · ${KIND_TAG[z.kind]}` : ''}</span></button>`).join('')}</div>
+  </div>`;
+}
+// Al cambiar de región se elige su primer legendario.
+function bindZonePicker(root, onZone) {
+  root.querySelectorAll('.zone-picker [data-reg]').forEach((b) => b.addEventListener('click', () => {
+    const first = GAME.zones.filter((z) => z.region === b.dataset.reg)
+      .sort((a, c) => KIND_ORDER[a.kind || 'zone'] - KIND_ORDER[c.kind || 'zone'] || a.id - c.id)[0];
+    if (first) onZone(first.id);
+  }));
+  root.querySelectorAll('.zone-picker [data-zone]').forEach((b) => b.addEventListener('click', () => onZone(+b.dataset.zone)));
+}
 const tierOptions = (tier) => `<option value="0">Zona legendaria</option>${[1, 2, 3, 4, 5].map((t) => `<option value="${t}" ${t === tier ? 'selected' : ''}>${tierName(t)}</option>`).join('')}`;
 const monByUid = (uid) => MONS.find((m) => m.uid === uid);
 const teamNames = (uids) => uids.map((u) => { const m = monByUid(u); return m ? monLabel(m) : '?'; }).join(', ');
@@ -548,11 +566,10 @@ function viewZones(panel) {
   const zones = sortedZones();
   const zid = panel.dataset.zone ? +panel.dataset.zone : (+Object.keys(SAVE.elite || {})[0] || zones[0].id);
   const tier = panel.dataset.tier ? +panel.dataset.tier : 0;
-  panel.insertAdjacentHTML('beforeend', `<div class="controls">
-    <label>Legendario<select id="zone">${zoneOptions(zid)}</select></label>
+  panel.insertAdjacentHTML('beforeend', `${zonePicker(zid)}<div class="controls">
     <label>Dificultad<select id="tier">${tierOptions(tier)}</select></label>
   </div>`);
-  $('#zone').addEventListener('change', (e) => { panel.dataset.zone = e.target.value; render(); });
+  bindZonePicker(panel, (id) => { panel.dataset.zone = id; render(); });
   $('#tier').addEventListener('change', (e) => { panel.dataset.tier = e.target.value; render(); });
   const z = zones.find((x) => x.id === zid);
   const foe = E.zoneFoe(z, tier);
@@ -709,8 +726,8 @@ function viewSim(panel) {
   const reset = () => { st.result = null; render(); };
 
   panel.insertAdjacentHTML('beforeend', `<p class="lead">Elige un combate y un equipo, ajusta el rango de cada Pokémon hasta donde podrías subirlo y simula. Cada combate se juega entero con el motor del propio juego, en tu navegador.</p>
+    ${zonePicker(z.id)}
     <div class="controls">
-      <label>Legendario<select id="s-zone">${zoneOptions(z.id)}</select></label>
       <label>Dificultad<select id="s-tier">${tierOptions(st.tier)}</select></label>
       <label>Rango hasta el que puedes subir<select id="s-minrank"><option value="0">El que tienen ahora</option>${Array.from({ length: rmax }, (_, i) => i + 1).map((r) => `<option value="${r}" ${r === st.minRank ? 'selected' : ''}>Todos al menos a rango ${r}</option>`).join('')}</select></label>
     </div>
@@ -747,7 +764,7 @@ function viewSim(panel) {
     <p class="note">${RULES_NOTE}${st.tier ? ` En la Élite, cada rango por encima del nivel de Élite (${TIER_ROMAN[st.tier - 1]}) solo cuenta un ${fmt(100 * (GAME.config.ELITE?.OVER ?? 0.1))} %, como en el juego.` : ''} El orden importa: el primero es el que empieza el combate.</p>
     </div>`);
 
-  $('#s-zone').addEventListener('change', (e) => { st.zone = +e.target.value; reset(); });
+  bindZonePicker(panel, (id) => { st.zone = id; reset(); });
   $('#s-tier').addEventListener('change', (e) => { st.tier = +e.target.value; reset(); });
   $('#s-minrank').addEventListener('change', (e) => { st.minRank = +e.target.value; st.slots.forEach((s) => { s.rank = null; }); reset(); });
   $('#s-runs').addEventListener('change', (e) => { st.runs = +e.target.value; });
