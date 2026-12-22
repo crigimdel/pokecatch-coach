@@ -1,5 +1,5 @@
-import { createEngine, monsFromSave } from './engine.js?v=20261222a';
-import { createRealSim } from './realsim.js?v=20261222a';
+import { createEngine, monsFromSave } from './engine.js?v=20261222b';
+import { createRealSim } from './realsim.js?v=20261222b';
 
 const GAME_ORIGIN = 'https://pokecatch-online.app';
 const SAVE_KEY = 'pokecatch-coach-save';
@@ -669,8 +669,9 @@ function zoneSection(panel, z, tier, { note = '' } = {}) {
     })
     .catch((err) => {
       if (err instanceof Cancelled || token !== renderToken) return;
-      const p = E.winChance(first.map(monByUid), [foe], { kind: 'static', levelCap: foe.level });
-      show(first, winBox(p, 'puede ser demasiado optimista'));
+      // Sin el motor del juego no doy porcentaje: la estimación rápida no conoce la dureza de la Élite
+      // (resistencias, daño extra) ni la de los legendarios y saldría cerca del 100 % aunque no sea así.
+      show(first, '<p class="muted">Sin porcentaje de victoria: hace falta el motor del juego.</p>');
       box.insertAdjacentHTML('beforeend', simUnavailable(err));
     });
 }

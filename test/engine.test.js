@@ -128,14 +128,15 @@ test('probabilidad de victoria: estable, entre 0 y 1, y mejor con mejor equipo',
 });
 
 // Retoques del simulador real sobre el código del juego (con nombres minificados cualquiera).
-test('patchApp aplica los tres retoques y falla si el juego cambia', async () => {
+test('patchApp aplica los retoques y falla si el juego cambia', async () => {
   const { patchApp } = await import('../src/realsim.js');
-  const src = 'x;q.TYPE_CHART={};function bt(c,k){if(ze?.mega&&(k===7?!sa.eliteOpen(ze)||Et?.capDone(c):k>=1&&k<=6&&!Et?.capDone(c)))return!1;if(k?!sa.eliteOpen(ze)||!sa.eliteCan(c,k):ct!=="open"&&ct!=="sealed")return!1;return k?{}:ct==="sealed"?{id:c,riddle:1}:{}}';
+  const src = 'x;q.TYPE_CHART={};function bt(c,k){if(ze?.mega&&(k===7?!sa.eliteOpen(ze)||Et?.capDone(c):k>=1&&k<=6&&!Et?.capDone(c)))return!1;if(k?!sa.eliteOpen(ze)||!sa.eliteCan(c,k):ct!=="open"&&ct!=="sealed")return!1;return k?{}:ct==="sealed"?{id:c,riddle:1}:{}}function tn(c){if(!c||!sa.LegendZones.get(c.id)?.mega)return!1;return!!c.elite}';
   const out = patchApp(src);
   assert.ok(out.includes('window.__PC=q,q.TYPE_CHART='));
   assert.ok(out.includes('k?!1:!1)return!1'));
   assert.ok(out.includes('}:!1?{id:c,riddle'));
   assert.ok(out.includes('if(!1)return!1;') && !out.includes('capDone'));
+  assert.ok(out.includes('function tn(c){return!1;'));
   assert.throws(() => patchApp('q.TYPE_CHART={}'), /no es compatible/);
 });
 

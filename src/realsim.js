@@ -26,6 +26,13 @@ const PATCHES = [
     re: /if\(([\w$]+)\?\.mega&&\(([\w$]+)===7\?!([\w$]+)\.eliteOpen\(\1\)\|\|([\w$]+)\?\.capDone\(([\w$]+)\):\2>=1&&\2<=6&&!\4\?\.capDone\(\5\)\)\)return!1;/,
     to: 'if(!1)return!1;',
   },
+  // ...y si a mitad de combate ven que no tienes esa Élite abierta, lo cortan con una «victoria» falsa
+  // (evento zoneShut). Sin este retoque, una Élite que aún no has desbloqueado salía al 100 %.
+  {
+    name: 'mega-shut',
+    re: /function ([\w$]+)\(([\w$]+)\)\{if\(!\2\|\|!([\w$]+)\.LegendZones\.get\(\2\.id\)\?\.mega\)return!1;/,
+    to: 'function $1($2){return!1;',
+  },
 ];
 
 async function getBoot(force) {
@@ -115,7 +122,7 @@ export function createRealSim(saveText) {
     frame.setAttribute('aria-hidden', 'true');
     frame.tabIndex = -1;
     frame.style.display = 'none'; // oculto: así el juego no dibuja nada mientras simula
-    frame.src = 'sim.html?v=20261222a';
+    frame.src = 'sim.html?v=20261222b';
     document.body.appendChild(frame);
     await new Promise((r) => { frame.onload = r; });
     addEventListener('message', onMessage);

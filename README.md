@@ -59,7 +59,7 @@ Para estas pestañas el Coach no estima: ejecuta **el propio código del juego**
 
 - `src/realsim.js` descarga `boot.js` del juego (como mucho cada 6 h) y su bundle (unos 4,4 MB, **una sola vez por versión del juego**: se guarda en la caché del navegador).
 - El juego corre en `sim.html`, un iframe con `sandbox="allow-scripts"` (origen opaco) y una CSP que **bloquea toda la red**: no puede hablar con su servidor, ni ver tu sesión, ni guardar nada. Recibe una copia de tu partida en memoria.
-- Al bundle se le aplican tres retoques mínimos (exponer su espacio de nombres y dejar empezar cualquier zona o nivel de Élite aunque no lo tengas desbloqueado). Si el juego cambia y no encajan, el Coach lo dice y vuelve a la estimación.
+- Al bundle se le aplican unos retoques mínimos: exponer su espacio de nombres y dejar jugar cualquier zona o nivel de Élite aunque no lo tengas desbloqueado (también las megas legendarias que no has capturado o que ya no están). Si no, el juego cortaría esos combates con una «victoria» falsa; y si alguna vez cierra la zona a mitad de combate, el Coach no lo cuenta como victoria y avisa. Si el juego cambia y los retoques no encajan, el Coach lo dice.
 - Comprobado contra la página real del juego: el mismo equipo contra Giratina Élite I gana el 90 % en el juego (135/150) y el 92 % en el Coach (183/200).
 - Es rápido: unos 8–10 ms por combate. Probar todos los equipos candidatos de una zona lleva unos 5–8 s.
 
