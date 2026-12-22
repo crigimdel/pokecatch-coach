@@ -248,3 +248,4 @@ ul.warn { margin: 12px 0 0; padding-left: 20px; font-size: 14px; }
 table.advice td { vertical-align: top; }
 table.advice small { font-size: 11.5px; }
 .compare .sim-run { flex-wrap: wrap; gap: 10px; }
+.r5-card h3 { color: var(--mid); }

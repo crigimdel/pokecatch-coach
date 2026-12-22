@@ -12,7 +12,8 @@ Recomendador de equipos para [PokeCatch Online](https://pokecatch-online.app/): 
 - **Cualquier Pokémon**: eliges el rival y su nivel.
 - **Comparar equipos**: en cada pestaña, tu propio equipo (con el rango que quieras para cada uno) frente al sugerido, en las mismas condiciones: combates reales con la misma secuencia de azar en legendarios, Élite y mega-raid, y las fórmulas del juego en el resto.
 - **¿A quién subo de rango?**: en las raids, la mega-raid, el jefe del bloque, los legendarios y la Élite, prueba a subir a rango 5 a cada Pokémon de tu equipo y a los mejores del banquillo, uno cada vez, y te dice cuál mejora más tus victorias. En la Élite y los legendarios lo hace con combates reales, todos con la misma secuencia de azar para que la comparación sea justa (y con la regla del juego de que en la Élite cada rango por encima de su nivel solo cuenta un 10 %).
-- **Equipo sugerido a rango 5**: una casilla en cada pestaña elige el equipo que tendría más posibilidades si todos tus Pokémon estuvieran a rango 5.
+- **Mejor equipo a rango 5**: debajo de tu mejor equipo actual, el equipo que tendría más posibilidades si todos tus Pokémon estuvieran a rango 5 (con las reglas del combate, como el límite de un legendario en la Élite), con su probabilidad de victoria y a quién tendrías que subir.
+- **Con o sin legendarios**: en cada pestaña puedes pedir el equipo sugerido sin legendarios ni singulares.
 
 Proyecto de fans, sin relación con PokeCatch Online ni con The Pokémon Company.
 
