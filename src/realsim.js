@@ -33,6 +33,18 @@ const PATCHES = [
     re: /function ([\w$]+)\(([\w$]+)\)\{if\(!\2\|\|!([\w$]+)\.LegendZones\.get\(\2\.id\)\?\.mega\)return!1;/,
     to: 'function $1($2){return!1;',
   },
+  // La captura shiny (nivel 6) solo empieza con la Élite abierta y en la fase «chroma»: que empiece siempre.
+  // Opcional: si el juego cambia y no encaja, el simulador lo intenta igualmente sin él.
+  {
+    name: 'chroma-lock', optional: true,
+    re: /([\w$]+)===6\?!\(([\w$]+)\?\.chromaOf\?([\w$]+)===2:([\w$]+)\.eliteOpen\(\2\)&&\(\3===1\|\|\3===2\)\):/,
+    to: '$1===6?!1:',
+  },
+  {
+    name: 'chroma-stage', optional: true,
+    re: /([\w$]+)=([\w$]+)===6&&([\w$]+)\?\.chromaStage\(([\w$]+)\)/,
+    to: '$1=$2===6&&2',
+  },
 ];
 
 async function getBoot(force) {
@@ -80,7 +92,10 @@ function parseBoot(boot) {
 
 export function patchApp(text) {
   for (const p of PATCHES) {
-    if (!p.re.test(text)) throw new Error(`El juego ha cambiado y el simulador no es compatible todavía (${p.name}).`);
+    if (!p.re.test(text)) {
+      if (p.optional) continue;
+      throw new Error(`El juego ha cambiado y el simulador no es compatible todavía (${p.name}).`);
+    }
     text = text.replace(p.re, p.to);
   }
   return text;
@@ -122,7 +137,7 @@ export function createRealSim(saveText) {
     frame.setAttribute('aria-hidden', 'true');
     frame.tabIndex = -1;
     frame.style.display = 'none'; // oculto: así el juego no dibuja nada mientras simula
-    frame.src = 'sim.html?v=20261222e';
+    frame.src = 'sim.html?v=20261222f';
     document.body.appendChild(frame);
     await new Promise((r) => { frame.onload = r; });
     addEventListener('message', onMessage);

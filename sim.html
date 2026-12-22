@@ -69,8 +69,12 @@
     st.eventTeams['zone:' + q.zone] = [...q.uids];
     st.adv.battle = null;
     st.adv.pending = null;
-    // Captura shiny (nivel 6): el juego solo la deja empezar si tu partida está en esa fase («chroma»).
-    const L = a.LegendZones, stage = L.chromaStage, can = L.eliteCan, state = L.state;
+    // Simular cualquier zona aunque en tu partida esté «cerrada» o sin abrir (Élite no desbloqueada,
+    // mega que ya no está, fase de la captura shiny...). Se hace en cada combate porque el juego puede
+    // rehacer su lista de zonas legendarias después de arrancar (y con ella, quitar estos cambios).
+    const L = a.LegendZones, stage = L.chromaStage, can = L.eliteCan, state = L.state, shut = L.shut, open = L.eliteOpen;
+    L.shut = () => false;
+    L.eliteOpen = () => true;
     if (q.tier === 6) L.chromaStage = (id) => (id === q.zone ? 2 : stage(id));
     try {
       return G.sandbox(st, () => {
@@ -82,7 +86,7 @@
           if (!A.startZone(q.zone, q.tier || undefined)) {
             const ze = L.get(q.zone);
             let info = `zona ${q.zone}, nivel ${q.tier || 0}, existe ${!!ze}`;
-            try { info += `, estado ${state(ze)}, fase shiny ${stage(q.zone)}, mega ${!!ze?.mega}, élite abierta ${L.eliteOpen(ze)}`; } catch (e) { info += ', ' + e.message; }
+            try { info += `, estado ${state(ze)}, fase shiny ${stage(q.zone)}, mega ${!!ze?.mega}, élite abierta ${open(ze)}, cambios ${L === a.LegendZones && L.eliteOpen !== open}`; } catch (e) { info += ', ' + e.message; }
             nostartInfo = info;
             return 'nostart';
           }
@@ -96,7 +100,7 @@
         return 'timeout';
       });
     } finally {
-      L.chromaStage = stage; L.eliteCan = can; L.state = state;
+      Object.assign(L, { chromaStage: stage, eliteCan: can, state, shut, eliteOpen: open });
     }
   }
 
@@ -143,10 +147,6 @@
         const a = window.__PC;
         if (a && a.Game && a.Game.S && a.Game.S.mons && a.Adventure) {
           clearInterval(poll);
-          // Simular cualquier zona aunque en tu partida esté «cerrada» (p. ej. una mega legendaria que
-          // ya no está o que aún no has capturado): el juego la cortaría con una victoria falsa.
-          a.LegendZones.shut = () => false;
-          a.LegendZones.eliteOpen = () => true;
           SNAP = JSON.stringify(a.Game.S);
           send({ type: 'ready', ok: true, mons: a.Game.S.mons.length });
         } else if (Date.now() - t0 > 30000) {
