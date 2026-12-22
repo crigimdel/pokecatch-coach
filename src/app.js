@@ -1,5 +1,5 @@
-import { createEngine, monsFromSave } from './engine.js?v=20261220g';
-import { createRealSim } from './realsim.js?v=20261220g';
+import { createEngine, monsFromSave } from './engine.js?v=20261222a';
+import { createRealSim } from './realsim.js?v=20261222a';
 
 const GAME_ORIGIN = 'https://pokecatch-online.app';
 const SAVE_KEY = 'pokecatch-coach-save';
@@ -316,13 +316,49 @@ function winBox(p, caption, { real = false, n = 0 } = {}) {
 
 const RULES_NOTE = 'Como en el juego: una sola mega por equipo y sin repetir el mismo Pokémon (puedes llevar la misma especie si uno es shiny y el otro no).';
 
-function counterSection(panel, foe, size, { title, tags, note, legendCap, bySpecies, kind = foe.boss ? 'static' : 'trainer', winCaption } = {}) {
-  const { team, ranking } = E.teamVs(MONS, foe, size, { legendCap, bySpecies });
-  const p = E.winChance(team.map((r) => r.mon), [foe], { kind, levelCap: foe.boss ? foe.level : null });
+function counterSection(panel, foe, size, { title, tags, note, legendCap, bySpecies, kind = foe.boss ? 'static' : 'trainer', winCaption, advice = false } = {}) {
+  const rules = { legendCap, bySpecies };
+  const { team, ranking } = E.teamVs(MONS, foe, size, rules);
+  const levelCap = foe.boss ? foe.level : null;
+  const p = E.winChance(team.map((r) => r.mon), [foe], { kind, levelCap });
   panel.insertAdjacentHTML('beforeend', foeCard(foe.id, { level: foe.level, title, tags, note })
     + `<div class="card"><div class="team-head"><h3>Tu mejor equipo (${team.length})</h3>${winBox(p, winCaption || 'con este equipo, en este orden')}</div>
        ${counterCards(team, foe)}${rankingTable(ranking, counterCols)}
        <p class="note">${RULES_NOTE} «Valor» es la puntuación que usa el propio juego para su equipo automático: daño que haces × lo que aguantas frente a lo que te hace el rival.</p></div>`);
+  if (!advice) return;
+  const adv = E.rankUpAdvice(MONS, {
+    row: (m) => ({ mon: m, ...E.counter(m, foe) }), size, rules,
+    score: (t) => ({ p: E.winChance(t.map((r) => r.mon), [foe], { kind, levelCap, runs: 600, seed: 7 }), v: t.reduce((a, r) => a + r.value, 0) }),
+  });
+  panel.insertAdjacentHTML('beforeend', rankAdviceCard(adv, { withP: true }));
+}
+
+// --- ¿A quién subir de rango? (estimación rápida: raids, mega-raid, bloque, cualquier Pokémon) ---
+const signed = (x, d = 0) => (x > 0 ? '+' : x < 0 ? '−' : '±') + fmt(Math.abs(x), d);
+function adviceCell(step, base, withP) {
+  const vPct = base.v ? (100 * step.dv) / base.v : 0;
+  const main = withP && step.p != null
+    ? `<b>${fmt(100 * step.p)} %</b> <span class="delta ${step.dp > 0.005 ? 'up' : ''}">${signed(100 * step.dp)}</span>`
+    : `<span class="delta ${vPct > 0.5 ? 'up' : ''}">${signed(vPct)} %</span>`;
+  const sub = withP ? `<small class="muted">valor ${signed(vPct)} %</small>` : '';
+  return `${main}${sub ? '<br>' + sub : ''}${step.joins ? ' <span class="tag">entra en el equipo</span>' : ''}`;
+}
+function rankAdviceCard(adv, { withP, limit = 6 } = {}) {
+  const gain = (st) => (withP && st.p != null ? st.dp > 0.005 : false) || (adv.base.v ? st.dv / adv.base.v > 0.005 : st.dv > 0);
+  const list = adv.list.filter((a) => gain(a.next) || gain(a.top)).slice(0, limit);
+  const showTop = list.some((a) => a.top.rank !== a.next.rank);
+  const head = `<h3>¿A quién subo de rango?</h3>`;
+  if (!list.length) {
+    return `<div class="card">${head}<p class="muted">${adv.list.length ? 'Subir de rango a uno solo de tus Pokémon apenas cambia este combate.' : `Tus candidatos ya están en rango ${adv.cap} o más.`}</p></div>`;
+  }
+  return `<div class="card">${head}
+    <p>${withP ? `Ahora ganas un <b>${fmt(100 * adv.base.p)} %</b> (estimación)${adv.base.p >= 0.99 ? ': ya ganas casi siempre, así que subir de rango solo te da más margen' : ''}. ` : ''}Si solo pudieras subir de rango a un Pokémon, estos son los que más mejoran tu equipo, empezando por el mejor:</p>
+    <div class="table-wrap"><table class="advice">
+      <thead><tr><th>#</th><th>Pokémon</th><th class="num">Rango</th><th>Subiendo 1 rango</th>${showTop ? `<th>Subiendo hasta rango ${adv.cap}</th>` : ''}</tr></thead>
+      <tbody>${list.map((a, i) => `<tr><td>${i + 1}</td><td>${monLabel(a.mon)} <span class="muted">Nv. ${a.mon.level}</span>${a.inTeam ? '' : ' <span class="tag">banquillo</span>'}</td>
+        <td class="num">${a.from} → ${a.next.rank}</td><td>${adviceCell(a.next, adv.base, withP)}</td>${showTop ? `<td>${a.top.rank !== a.next.rank ? adviceCell(a.top, adv.base, withP) : '—'}</td>` : ''}</tr>`).join('')}</tbody>
+    </table></div>
+    <p class="note">Pruebo a subir de rango a cada Pokémon de tu equipo y a los mejores del banquillo, uno cada vez, y rehago el equipo como lo haría el juego. «Banquillo» son Pokémon que ahora no entran en el equipo; si al subirlos entran, lo indico. ${withP ? 'El porcentaje es la estimación rápida del modelo de duelos del juego; el «valor» es la suma del valor de counter del equipo.' : 'El porcentaje es cuánto sube la puntuación total del equipo.'}</p></div>`;
 }
 
 function dayMissing(panel) {
@@ -347,7 +383,7 @@ function viewRaids(panel) {
   const foe = E.raidFoe(id);
   const mine = GAME.config.RAID?.MINE || 2;
   counterSection(panel, foe, mine, {
-    title: `Jefe de raid de hoy (${today})`, tags: ['Shiny', 'Jefe'], winCaption: `solo con tus ${mine} Pokémon, sin contar a tus aliados`,
+    title: `Jefe de raid de hoy (${today})`, tags: ['Shiny', 'Jefe'], advice: true, winCaption: `solo con tus ${mine} Pokémon, sin contar a tus aliados`,
     note: `En la raid llevas ${mine} Pokémon tuyos (más los de tus aliados), así que te propongo los ${mine} mejores. Más abajo tienes la lista completa.`,
   });
 }
@@ -360,9 +396,21 @@ function viewMega(panel) {
   $('#week').addEventListener('change', (e) => { panel.dataset.week = e.target.value; render(); });
   const w = weeks[sel]?.[1];
   if (!w || !GAME.species[w.boss]) return panel.insertAdjacentHTML('beforeend', '<div class="card"><p class="muted">No conozco a este jefe.</p></div>');
+  // Élite de la mega-raid: el jefe semanal es una de las zonas de megas legendarias del juego.
+  const mz = GAME.zones.find((z) => z.id === w.boss);
+  const mtier = mz ? +(panel.dataset.mtier || 0) : 0;
+  if (mz) {
+    panel.insertAdjacentHTML('beforeend', `<div class="controls"><label>Modo<select id="mtier">
+      <option value="0">Mega-raid (captura)</option>${[1, 2, 3, 4, 5].map((t) => `<option value="${t}" ${t === mtier ? 'selected' : ''}>${tierName(t)} de ${esc(spName(mz.id))}</option>`).join('')}
+    </select></label></div>`);
+    $('#mtier').addEventListener('change', (e) => { panel.dataset.mtier = e.target.value; render(); });
+  }
+  if (mtier) {
+    return zoneSection(panel, mz, mtier, { note: 'En el juego, la Élite de una mega legendaria se abre cuando ya la has capturado en su mega-raid.' });
+  }
   counterSection(panel, { id: w.boss, level: 100, boss: true }, 6, {
-    title: 'Mega-raid semanal', tags: ['Jefe'],
-    note: 'El juego no publica todos los ajustes de la mega-raid; el cálculo usa las reglas generales de los jefes.',
+    title: 'Mega-raid semanal', tags: ['Jefe'], advice: true,
+    note: `El juego no publica todos los ajustes de la mega-raid; el cálculo usa las reglas generales de los jefes.${mz ? ' Para su Élite (con combates reales del motor del juego) elige el nivel en «Modo».' : ''}`,
   });
 }
 
@@ -390,6 +438,8 @@ function viewBloc(panel) {
         { h: 'Aguanta', num: true, v: (x) => fmt(x.survives, 1) },
       ])}
       <p class="note">${RULES_NOTE} El jefe del bloque se pelea con ${GAME.config.BLOC_BOSS.TEAM} Pokémon. El orden combina el daño por segundo contra el jefe con lo que aguanta cada uno sus ataques (estimación de la simulación del juego).</p></div>`);
+  const adv = E.rankUpAdvice(MONS, { row: E.blocRower(r.boss), size: GAME.config.BLOC_BOSS.TEAM, score: (t) => ({ v: t.reduce((a, x) => a + x.value, 0) }) });
+  panel.insertAdjacentHTML('beforeend', rankAdviceCard(adv, { withP: false }));
 }
 
 function viewWorldBoss(panel) {
@@ -574,12 +624,17 @@ function viewZones(panel) {
   </div>`);
   bindZonePicker(panel, (id) => { panel.dataset.zone = id; render(); });
   $('#tier').addEventListener('change', (e) => { panel.dataset.tier = e.target.value; render(); });
-  const z = zones.find((x) => x.id === zid);
+  zoneSection(panel, zones.find((x) => x.id === zid), tier);
+}
+
+// Equipo con combates reales contra una zona legendaria o su Élite, y a quién subir de rango.
+// La usan «Legendarios y Élite» y la Élite de la mega-raid.
+function zoneSection(panel, z, tier, { note = '' } = {}) {
   const foe = E.zoneFoe(z, tier);
   const cap = zoneRules(tier).legendCap;
   panel.insertAdjacentHTML('beforeend', foeCard(foe.id, {
     level: foe.level, title: tierName(tier), tags: ['Jefe', z.burst ? `Ráfaga: ${moveName(z.burst)}` : ''].filter(Boolean),
-    note: tier ? `En la Élite solo puedes llevar ${cap} legendario y una mega; la misma especie sí puede repetirse si una es shiny.` : '',
+    note: [note, tier ? `En la Élite solo puedes llevar ${cap} legendario y una mega; la misma especie sí puede repetirse si una es shiny.` : ''].filter(Boolean).join(' '),
   }) + '<div class="card" id="zone-team"></div>');
   const box = $('#zone-team');
   const token = renderToken;
@@ -602,13 +657,15 @@ function viewZones(panel) {
       show(best.uids, winBox(best.wins / best.done, `${fmt(best.wins)} de ${fmt(best.done)} combates simulados`, { real: true, n: best.done }));
       box.insertAdjacentHTML('beforeend', `
         <div class="actions"><button class="primary" id="to-sim">Abrir en el simulador</button></div>
-        ${best.wins === 0 ? `<p class="warn">Ninguno de los equipos probados gana este combate. Prueba en el simulador qué pasa si subes de rango a tus Pokémon.</p>` : ''}
+        ${best.wins === 0 ? `<p class="warn">Ninguno de los equipos probados gana este combate. Mira abajo a quién te conviene subir de rango.</p>` : ''}
         <details class="more"><summary>Equipos probados (${cands.length})</summary><div class="table-wrap"><table>
           <thead><tr><th>Equipo</th><th class="num">Victorias</th><th class="num">%</th></tr></thead>
           <tbody>${cands.map((c) => `<tr><td>${teamNames(c.uids)}${[...c.uids].sort().join() === savedKey ? ' <span class="tag">tu equipo guardado</span>' : ''}</td><td class="num">${c.wins} / ${c.done}</td><td class="num">${fmt(100 * c.wins / c.done)} %</td></tr>`).join('')}</tbody>
         </table></div></details>
         <p class="note">${RULES_NOTE} Primero simulo 30 combates con cada equipo candidato y luego repito muchos más con el mejor. El «±» es el margen de error de la simulación.</p>`);
       $('#to-sim').addEventListener('click', () => openInSim(z.id, tier, best.uids));
+      panel.insertAdjacentHTML('beforeend', '<div class="card" id="rank-advice"></div>');
+      zoneAdviceBox($('#rank-advice'), z, tier, res, token);
     })
     .catch((err) => {
       if (err instanceof Cancelled || token !== renderToken) return;
@@ -618,8 +675,105 @@ function viewZones(panel) {
     });
 }
 
-function openInSim(zone, tier, uids) {
-  SIMSTATE = { ...defaultSimState(), zone, tier, slots: uids.map((uid) => ({ uid, rank: null })) };
+// ¿A quién subo de rango? con combates reales: el mejor equipo, y variantes con un solo Pokémon un
+// rango más (los del equipo y los mejores del banquillo, que entran en lugar del más flojo).
+// Todas las variantes se juegan con la misma semilla que el equipo de partida (mismos «dados»).
+const ADVICE_RUNS = 100;
+const ADVICE_BENCH = 3;
+const adviceCap = (tier) => (tier ? Math.min(tier, RANK_MAX()) : RANK_MAX());
+function zoneAdviceVariants(z, tier, best) {
+  const cap = adviceCap(tier);
+  const foe = E.zoneFoe(z, tier);
+  const rules = zoneRules(tier);
+  const team = best.uids.map(monByUid).filter(Boolean);
+  const out = team.filter((m) => (m.rank || 0) < cap)
+    .map((m) => ({ mon: m, from: m.rank || 0, to: (m.rank || 0) + 1, uids: best.uids, inTeam: true }));
+  const inTeam = new Set(best.uids);
+  // Los del equipo, del más flojo al más fuerte contra este jefe: el primero que deje sitio es el que sale.
+  const weakFirst = team.map((m, i) => ({ i, v: E.counter(m, foe).value })).sort((a, b) => a.v - b.v);
+  const bench = MONS.filter((m) => !inTeam.has(m.uid) && (m.rank || 0) < cap)
+    .map((m) => ({ m, v: E.counter({ ...m, rank: (m.rank || 0) + 1 }, foe).value }))
+    .sort((a, b) => b.v - a.v);
+  let n = 0;
+  for (const { m, v } of bench) {
+    if (n >= ADVICE_BENCH) break;
+    for (const w of weakFirst) {
+      if (v <= w.v) break;
+      const rest = team.filter((_, i) => i !== w.i);
+      if (!E.fits(rest, m, rules)) continue;
+      const uids = best.uids.map((u, i) => (i === w.i ? m.uid : u));
+      out.push({ mon: m, from: m.rank || 0, to: (m.rank || 0) + 1, uids, inTeam: false, out: team[w.i] });
+      n++;
+      break;
+    }
+  }
+  return { cap, variants: out };
+}
+
+function zoneAdviceBox(box, z, tier, res, token) {
+  const cap = adviceCap(tier);
+  const head = `<h3>¿A quién subo de rango?</h3>`;
+  const capNote = tier ? `En ${tierName(tier)} cada rango por encima de ${tier} solo cuenta un ${fmt(100 * (GAME.config.ELITE?.OVER ?? 0.1))} %, así que solo te propongo subir hasta rango ${cap}.` : '';
+  const paint = (adv) => {
+    const rows = adv.rows.slice().sort((a, b) => b.wins - a.wins);
+    const pct = (w) => (100 * w) / adv.runs;
+    box.innerHTML = `${head}
+      <p>Con tu mejor equipo ganas <b>${fmt(pct(adv.base))} %</b> en esta prueba (${adv.runs} combates reales). Si solo pudieras subir un rango a un Pokémon:</p>
+      ${rows.length ? `<div class="table-wrap"><table class="advice">
+        <thead><tr><th>#</th><th>Pokémon</th><th class="num">Rango</th><th>Victorias</th><th></th></tr></thead>
+        <tbody>${rows.map((r, i) => `<tr><td>${i + 1}</td><td>${monLabel(r.mon)} <span class="muted">Nv. ${r.mon.level}</span>${r.inTeam ? '' : ` <span class="tag">banquillo</span><br><small class="muted">entra por ${esc(spName(r.out.id))}${r.out.shiny ? ' ★' : ''}</small>`}</td>
+          <td class="num">${r.from} → ${r.to}</td>
+          <td><b>${fmt(pct(r.wins))} %</b> <span class="delta ${r.wins > adv.base ? 'up' : ''}">${signed(pct(r.wins - adv.base))}</span></td>
+          <td><button class="link" data-try="${i}">Probar</button></td></tr>`).join('')}</tbody>
+      </table></div>` : `<p class="muted">Los Pokémon de tu equipo ya están en rango ${cap} y no hay nadie en el banquillo que mejore al subir.</p>`}
+      <p class="note">${capNote} Cada fila juega los mismos ${adv.runs} combates que tu equipo actual (misma secuencia de azar), cambiando solo ese rango, para que la diferencia sea fiable. Diferencias de 1–3 puntos pueden ser azar: pulsa «Probar» para simular más combates en el simulador. «Banquillo» son Pokémon que ahora no van en el equipo y que entrarían en lugar del indicado.</p>`;
+    box.querySelectorAll('[data-try]').forEach((b) => b.addEventListener('click', () => {
+      const r = rows[+b.dataset.try];
+      openInSim(z.id, tier, r.uids, { [r.mon.uid]: r.to });
+    }));
+  };
+  if (res.advice) return paint(res.advice);
+  const { variants } = zoneAdviceVariants(z, tier, res.best);
+  if (!variants.length) {
+    box.innerHTML = `${head}<p class="muted">Tu equipo ya está en rango ${cap} y nadie del banquillo lo mejora subiendo un rango.</p>${capNote ? `<p class="note">${capNote}</p>` : ''}`;
+    return;
+  }
+  box.innerHTML = `${head}<p>Pruebo, con combates reales, qué pasa si subes un rango a cada Pokémon de tu equipo y a los ${ADVICE_BENCH} mejores del banquillo (${variants.length} pruebas de ${ADVICE_RUNS} combates).</p>
+    ${capNote ? `<p class="note">${capNote}</p>` : ''}<div class="actions"><button class="primary" id="advice-go">Calcular a quién subir</button></div>`;
+  box.querySelector('#advice-go').addEventListener('click', async (e) => {
+    e.target.disabled = true;
+    const total = (variants.length + 1) * ADVICE_RUNS;
+    let base = 0;
+    const prog = (d) => {
+      const bar = token === renderToken && box.querySelector('.progress');
+      if (bar) bar.outerHTML = progressHtml(base + d, total, 'Simulando combates reales…');
+    };
+    box.insertAdjacentHTML('beforeend', progressHtml(0, total, 'Simulando combates reales…'));
+    const seed = 1 + (z.id * 31 + tier) % 997;
+    const play = async (uids, ranks) => {
+      for (;;) {
+        if (token !== renderToken) throw new Cancelled();
+        const r = await SIM.run({ zone: z.id, tier, uids, ranks: { ...res.ranks, ...ranks }, runs: ADVICE_RUNS, seed }, (d) => (token !== renderToken ? SIM.cancel(d.id) : prog(d.done)));
+        if (!r.cancelled) { base += ADVICE_RUNS; return r.wins; }
+      }
+    };
+    try {
+      const baseWins = await play(res.best.uids, {});
+      const rows = [];
+      for (const v of variants) rows.push({ ...v, wins: await play(v.uids, { [v.mon.uid]: v.to }) });
+      res.advice = { runs: ADVICE_RUNS, base: baseWins, rows };
+      if (token === renderToken) paint(res.advice);
+    } catch (err) {
+      if (err instanceof Cancelled || token !== renderToken) return;
+      box.querySelector('.progress')?.remove();
+      box.insertAdjacentHTML('beforeend', simUnavailable(err));
+      e.target.disabled = false;
+    }
+  });
+}
+
+function openInSim(zone, tier, uids, ranks = {}) {
+  SIMSTATE = { ...defaultSimState(), zone, tier, slots: uids.map((uid) => ({ uid, rank: ranks[uid] ?? null })) };
   currentTab = 'sim';
   renderTabs();
   render();
@@ -849,7 +1003,7 @@ function viewCustom(panel) {
   $('#sp').addEventListener('change', (e) => { const v = byName.get(e.target.value.trim().toLowerCase()); if (v) { panel.dataset.id = v; render(); } });
   $('#lvl').addEventListener('change', (e) => { panel.dataset.level = Math.max(1, Math.min(100, +e.target.value || 100)); render(); });
   $('#boss').addEventListener('change', (e) => { panel.dataset.boss = e.target.checked ? '1' : '0'; render(); });
-  counterSection(panel, { id, level, boss }, GAME.config.TEAM_SIZE, { title: 'Rival elegido', tags: boss ? ['Jefe'] : [] });
+  counterSection(panel, { id, level, boss }, GAME.config.TEAM_SIZE, { title: 'Rival elegido', tags: boss ? ['Jefe'] : [], advice: true });
 }
 
 boot();

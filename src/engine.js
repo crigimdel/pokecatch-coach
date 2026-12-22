@@ -305,9 +305,20 @@ export function createEngine(game, save = null) {
     return best;
   }
   function blocTeam(mons, bossId, step, taste) {
-    const B = C.BLOC_BOSS, boss = blocBoss(bossId, step, taste), bt = sp(bossId).t;
+    const B = C.BLOC_BOSS, boss = blocBoss(bossId, step, taste);
+    const rows = mons.map(blocRower(boss)).sort((a, b) => b.value - a.value);
+    const team = [];
+    for (const r of rows) {
+      if (team.length >= B.TEAM) break;
+      if (fits(team.map((t) => t.mon), r.mon)) team.push(r);
+    }
+    return { boss, team, ranking: rows };
+  }
+  // Valor de cada Pokémon contra el jefe del bloque (daño por segundo × tiempo que aguanta)
+  function blocRower(boss) {
+    const B = C.BLOC_BOSS, bt = sp(boss.id).t;
     const bossMoves = (boss.moves || []).filter((k) => MV[k]);
-    const rows = mons.map((m) => {
+    return (m) => {
       const me = { ...m, level: Math.min(100, m.level) };
       const st = statsOf(me), hp = maxHp(me);
       const k = bestMoveAgainst(me, bt);
@@ -326,13 +337,51 @@ export function createEngine(game, save = null) {
       const survives = hp / Math.max(1, taken);
       const alive = Math.min(B.RIPOSTE_S, survives * B.BOSS_S * B.TEAM * 0.5);
       return { mon: m, value: dps * alive, dps, hit, move: k, hp, taken, survives };
-    }).sort((a, b) => b.value - a.value);
-    const team = [];
-    for (const r of rows) {
-      if (team.length >= B.TEAM) break;
-      if (fits(team.map((t) => t.mon), r.mon)) team.push(r);
+    };
+  }
+
+  // --- ¿A quién subir de rango? -------------------------------------------------------------
+  // Para cada Pokémon que aún puede subir (hasta `cap`), le sube un rango y, aparte, hasta `cap`;
+  // rehace el equipo como el juego (voraz por valor, con las reglas de equipo) y mide cuánto mejora.
+  //  row(m)       -> { mon, value, ... }  valor de un Pokémon contra el rival
+  //  score(team)  -> { p?, v }            p = probabilidad de victoria (opcional), v = valor total
+  // Prueba los del equipo y los `pool` mejores del banquillo (por su valor ya subidos a `cap`).
+  function rankUpAdvice(mons, { row, size, rules = {}, score, cap = C.RANK_MAX, pool = 30 }) {
+    cap = Math.min(C.RANK_MAX, cap);
+    const rows = mons.map(row).sort((a, b) => b.value - a.value);
+    const pick = (list) => {
+      const team = [];
+      for (const r of list) {
+        if (team.length >= size) break;
+        if (fits(team.map((t) => t.mon), r.mon, rules)) team.push(r);
+      }
+      return team;
+    };
+    const base = pick(rows);
+    const s0 = score(base);
+    const inTeam = new Set(base.map((r) => r.mon.uid));
+    const up = (m, r) => ({ ...m, rank: r });
+    const canUp = mons.filter((m) => rankOf(m) < cap);
+    const bench = canUp.filter((m) => !inTeam.has(m.uid))
+      .map((m) => ({ m, v: row(up(m, cap)).value })).sort((a, b) => b.v - a.v).slice(0, pool).map((x) => x.m);
+    const sameTeam = (t) => t.length === base.length && t.every((r) => inTeam.has(r.mon.uid));
+    const out = [];
+    for (const m of [...canUp.filter((x) => inTeam.has(x.uid)), ...bench]) {
+      const from = rankOf(m);
+      const tryRank = (r) => {
+        const nr = row(up(m, r));
+        const team = pick(rows.map((x) => (x.mon.uid === m.uid ? nr : x)).sort((a, b) => b.value - a.value));
+        const s = score(team);
+        return { rank: r, team, ...s, dp: s.p != null && s0.p != null ? s.p - s0.p : null, dv: s.v - s0.v,
+          joins: !inTeam.has(m.uid) && team.some((t) => t.mon.uid === m.uid), changed: !sameTeam(team) };
+      };
+      const next = tryRank(from + 1);
+      const top = cap > from + 1 ? tryRank(cap) : next;
+      if (inTeam.has(m.uid) || next.joins || top.joins) out.push({ mon: m, from, inTeam: inTeam.has(m.uid), next, top });
     }
-    return { boss, team, ranking: rows };
+    const key = (a) => [a.next.dp ?? 0, a.next.dv, a.top.dp ?? 0, a.top.dv];
+    out.sort((a, b) => { const ka = key(a), kb = key(b); return kb[0] - ka[0] || kb[1] - ka[1] || kb[2] - ka[2] || kb[3] - ka[3]; });
+    return { cap, base: s0, team: base, list: out };
   }
 
   // --- Rivales -------------------------------------------------------------------------------
@@ -359,7 +408,7 @@ export function createEngine(game, save = null) {
 
   return {
     statsOf, maxHp, effectiveness, bestHit, counter, teamVs, teamVsMany, fits, winChance, wbPower, worldBossTeam,
-    blocBoss, blocSteps, blocTeam, raidFoe, zoneFoe, towerLevel, towerPool, isLegend, shinyBonus, species: sp,
+    blocBoss, blocSteps, blocTeam, blocRower, rankUpAdvice, raidFoe, zoneFoe, towerLevel, towerPool, isLegend, shinyBonus, species: sp,
   };
 }
 

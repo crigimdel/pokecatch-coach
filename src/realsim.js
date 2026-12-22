@@ -115,7 +115,7 @@ export function createRealSim(saveText) {
     frame.setAttribute('aria-hidden', 'true');
     frame.tabIndex = -1;
     frame.style.display = 'none'; // oculto: así el juego no dibuja nada mientras simula
-    frame.src = 'sim.html';
+    frame.src = 'sim.html?v=20261222a';
     document.body.appendChild(frame);
     await new Promise((r) => { frame.onload = r; });
     addEventListener('message', onMessage);
@@ -156,7 +156,7 @@ export function createRealSim(saveText) {
       if (!ready) ready = start().catch((err) => { ready = null; throw err; });
       return ready;
     },
-    // q = { zone, tier, uids: [...], ranks: { uid: rango }, runs }
+    // q = { zone, tier, uids: [...], ranks: { uid: rango }, runs, seed? } (con semilla, mismos «dados» en cada combate)
     async run(q, onProgress) {
       await this.ready();
       const id = nextId++;
