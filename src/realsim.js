@@ -122,7 +122,7 @@ export function createRealSim(saveText) {
     frame.setAttribute('aria-hidden', 'true');
     frame.tabIndex = -1;
     frame.style.display = 'none'; // oculto: así el juego no dibuja nada mientras simula
-    frame.src = 'sim.html?v=20261222c';
+    frame.src = 'sim.html?v=20261222d';
     document.body.appendChild(frame);
     await new Promise((r) => { frame.onload = r; });
     addEventListener('message', onMessage);

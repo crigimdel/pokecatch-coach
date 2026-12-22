@@ -3,13 +3,14 @@
 Recomendador de equipos para [PokeCatch Online](https://pokecatch-online.app/): carga **tu propia partida** con un clic y te dice qué Pokémon de tu colección llevar contra cada enemigo poderoso del juego.
 
 - **Raids de hoy**: el jefe diario de cada región y tus 2 mejores Pokémon para él.
-- **Mega-raid**: el jefe de esta semana y el de la próxima, y su **Élite I–V** con combates reales del motor del juego.
+- **Mega-raid**: el jefe de esta semana y el de la próxima, con combates reales del motor del juego para su **raid de captura**, su **captura shiny** y su **Élite I–V** (y cuántos combates harían falta de media para capturarla).
 - **Jefe del bloque**: el jefe del día en cada escalón, con tu mejor equipo de 10.
 - **Jefe mundial**: tus 6 Pokémon más potentes, sin repetir especie (como exige el juego).
 - **Torre**: el equipo que mejor cubre a los rivales posibles de una planta (por nivel y tipo).
 - **Legendarios y Élite**: cada zona legendaria, los legendarios errantes (Raikou, Entei, Suicune, Latias, Latios, Mesprit, Tornadus, Thundurus) y las megas legendarias, en normal o en Élite I–V. Prueba varios equipos con **combates reales del motor del juego** y te da el que más gana, con su probabilidad de victoria real.
 - **Simulador**: eliges el combate y el equipo con un buscador (o te lo sugiere), subes a mano el rango de cada Pokémon hasta donde podrías llegar y simula cientos de combates reales.
 - **Cualquier Pokémon**: eliges el rival y su nivel.
+- **Comparar equipos**: en cada pestaña, tu propio equipo (con el rango que quieras para cada uno) frente al sugerido, en las mismas condiciones: combates reales con la misma secuencia de azar en legendarios, Élite y mega-raid, y las fórmulas del juego en el resto.
 - **¿A quién subo de rango?**: en las raids, la mega-raid (y su Élite), el jefe del bloque, los legendarios y la Élite, prueba a subir un rango a cada Pokémon de tu equipo y a los mejores del banquillo, uno cada vez, y te dice cuál mejora más tus victorias. En la Élite y los legendarios lo hace con combates reales, todos con la misma secuencia de azar para que la comparación sea justa, y solo propone subir hasta el rango que cuenta en ese nivel de Élite (por encima, cada rango vale solo un 10 %).
 
 Proyecto de fans, sin relación con PokeCatch Online ni con The Pokémon Company.
