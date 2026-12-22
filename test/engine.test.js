@@ -140,7 +140,7 @@ test('patchApp aplica los retoques y falla si el juego cambia', async () => {
   assert.throws(() => patchApp('q.TYPE_CHART={}'), /no es compatible/);
 });
 
-test('rankUpAdvice: subir de rango a un miembro del equipo nunca empeora su valor y respeta el tope', () => {
+test('rankUpAdvice: subir hasta el tope a un miembro del equipo nunca empeora su valor', () => {
   const foe = { id: 6, level: 100, boss: true };
   const adv = E.rankUpAdvice(mons, {
     row: (m) => ({ mon: m, ...E.counter(m, foe) }), size: 3, rules: { legendCap: 1 }, cap: 3,
@@ -150,10 +150,9 @@ test('rankUpAdvice: subir de rango a un miembro del equipo nunca empeora su valo
   assert.ok(adv.list.length > 0);
   for (const a of adv.list) {
     assert.ok(a.from < 3);
-    assert.equal(a.next.rank, a.from + 1);
-    assert.equal(a.top.rank, 3 > a.from + 1 ? 3 : a.from + 1);
-    if (a.inTeam) assert.ok(a.next.dv >= 0);
-    assert.ok(a.next.team.filter((r) => E.isLegend(r.mon.id)).length <= 1);
+    assert.equal(a.top.rank, 3);
+    if (a.inTeam) assert.ok(a.top.dv >= 0);
+    assert.ok(a.top.team.filter((r) => E.isLegend(r.mon.id)).length <= 1);
   }
   // Pikachu ya está en rango 2: con tope 2 no se le propone
   const capped = E.rankUpAdvice(mons, { row: (m) => ({ mon: m, ...E.counter(m, foe) }), size: 6, cap: 2, score: (t) => ({ v: t.length }) });

@@ -1,5 +1,5 @@
-import { createEngine, monsFromSave } from './engine.js?v=20261222f';
-import { createRealSim } from './realsim.js?v=20261222f';
+import { createEngine, monsFromSave } from './engine.js?v=20261222g';
+import { createRealSim } from './realsim.js?v=20261222g';
 
 const GAME_ORIGIN = 'https://pokecatch-online.app';
 const SAVE_KEY = 'pokecatch-coach-save';
@@ -26,6 +26,11 @@ let DAY = null;
 let currentTab = 'raids';
 let SIM = null; // motor real del juego (se arranca solo cuando hace falta)
 let renderToken = 0;
+// «Equipo sugerido a rango 5»: el equipo se elige como si todos tus Pokémon estuvieran a rango 5.
+const R5_KEY = 'pokecatch-coach-r5';
+let R5 = localStorage.getItem(R5_KEY) === '1';
+const pool = () => (R5 ? withRank(MONS, RANK_MAX()) : MONS);
+const R5_TABS = ['raids', 'mega', 'bloc', 'wb', 'tower', 'zones', 'custom'];
 
 // --------------------------------------------------------------------------------------------
 // Arranque
@@ -258,6 +263,15 @@ function render() {
   renderToken++;
   SIM?.cancelAll();
   panel.innerHTML = '';
+  if (R5_TABS.includes(currentTab)) {
+    panel.insertAdjacentHTML('beforeend', `<div class="controls r5"><label class="check"><input type="checkbox" id="r5" ${R5 ? 'checked' : ''}> Equipo sugerido como si todos mis Pokémon estuvieran a rango ${RANK_MAX()}</label></div>
+      ${R5 ? `<p class="note r5-note">El equipo sugerido es el que tendría más posibilidades si todos tus Pokémon estuvieran a rango ${RANK_MAX()} (los que ya lo superan se quedan como están). Los rangos y porcentajes que ves son los que tendrían.</p>` : ''}`);
+    panel.querySelector('#r5').addEventListener('change', (e) => {
+      R5 = e.target.checked;
+      try { localStorage.setItem(R5_KEY, R5 ? '1' : '0'); } catch {}
+      render();
+    });
+  }
   views[currentTab](panel);
 }
 
@@ -319,21 +333,21 @@ const RULES_NOTE = 'Como en el juego: una sola mega por equipo y sin repetir el 
 
 function counterSection(panel, foe, size, { title, tags, note, legendCap, bySpecies, kind = foe.boss ? 'static' : 'trainer', winCaption, advice = false } = {}) {
   const rules = { legendCap, bySpecies };
-  const { team, ranking } = E.teamVs(MONS, foe, size, rules);
+  const { team, ranking } = E.teamVs(pool(), foe, size, rules);
   const levelCap = foe.boss ? foe.level : null;
   const p = E.winChance(team.map((r) => r.mon), [foe], { kind, levelCap });
   panel.insertAdjacentHTML('beforeend', foeCard(foe.id, { level: foe.level, title, tags, note })
     + `<div class="card"><div class="team-head"><h3>Tu mejor equipo (${team.length})</h3>${winBox(p, winCaption || 'con este equipo, en este orden')}</div>
        ${counterCards(team, foe)}${rankingTable(ranking, counterCols)}
        <p class="note">${RULES_NOTE} «Valor» es la puntuación que usa el propio juego para su equipo automático: daño que haces × lo que aguantas frente a lo que te hace el rival.</p></div>`);
-  if (advice) {
+  if (advice && !R5) {
     const adv = E.rankUpAdvice(MONS, {
       row: (m) => ({ mon: m, ...E.counter(m, foe) }), size, rules,
       score: (t) => ({ p: E.winChance(t.map((r) => r.mon), [foe], { kind, levelCap, runs: 600, seed: 7 }), v: t.reduce((a, r) => a + r.value, 0) }),
     });
     panel.insertAdjacentHTML('beforeend', rankAdviceCard(adv, { withP: true }));
   }
-  compareCard(panel, { key: `duel:${foe.id}:${foe.level}:${foe.boss ? 1 : 0}:${size}`, size, suggested: team.map((r) => r.mon), rules, evaluate: duelEval(foe, kind, levelCap) });
+  compareCard(panel, { key: `duel:${R5 ? 'r5:' : ''}${foe.id}:${foe.level}:${foe.boss ? 1 : 0}:${size}`, size, suggested: team.map((r) => r.mon), rules, evaluate: duelEval(foe, kind, levelCap) });
 }
 
 // --- ¿A quién subir de rango? (estimación rápida: raids, mega-raid, bloque, cualquier Pokémon) ---
@@ -348,20 +362,19 @@ function adviceCell(step, base, withP) {
 }
 function rankAdviceCard(adv, { withP, limit = 6 } = {}) {
   const gain = (st) => (withP && st.p != null ? st.dp > 0.005 : false) || (adv.base.v ? st.dv / adv.base.v > 0.005 : st.dv > 0);
-  const list = adv.list.filter((a) => gain(a.next) || gain(a.top)).slice(0, limit);
-  const showTop = list.some((a) => a.top.rank !== a.next.rank);
+  const list = adv.list.filter((a) => gain(a.top)).slice(0, limit);
   const head = `<h3>¿A quién subo de rango?</h3>`;
   if (!list.length) {
     return `<div class="card">${head}<p class="muted">${adv.list.length ? 'Subir de rango a uno solo de tus Pokémon apenas cambia este combate.' : `Tus candidatos ya están en rango ${adv.cap} o más.`}</p></div>`;
   }
   return `<div class="card">${head}
-    <p>${withP ? `Ahora ganas un <b>${fmt(100 * adv.base.p)} %</b> (estimación)${adv.base.p >= 0.99 ? ': ya ganas casi siempre, así que subir de rango solo te da más margen' : ''}. ` : ''}Si solo pudieras subir de rango a un Pokémon, estos son los que más mejoran tu equipo, empezando por el mejor:</p>
+    <p>${withP ? `Ahora ganas un <b>${fmt(100 * adv.base.p)} %</b> (estimación)${adv.base.p >= 0.99 ? ': ya ganas casi siempre, así que subir de rango solo te da más margen' : ''}. ` : ''}Si subieras a rango ${adv.cap} a un solo Pokémon, estos son los que más mejoran tu equipo, empezando por el mejor:</p>
     <div class="table-wrap"><table class="advice">
-      <thead><tr><th>#</th><th>Pokémon</th><th class="num">Rango</th><th>Subiendo 1 rango</th>${showTop ? `<th>Subiendo hasta rango ${adv.cap}</th>` : ''}</tr></thead>
+      <thead><tr><th>#</th><th>Pokémon</th><th class="num">Rango</th><th>A rango ${adv.cap}</th></tr></thead>
       <tbody>${list.map((a, i) => `<tr><td>${i + 1}</td><td>${monLabel(a.mon)} <span class="muted">Nv. ${a.mon.level}</span>${a.inTeam ? '' : ' <span class="tag">banquillo</span>'}</td>
-        <td class="num">${a.from} → ${a.next.rank}</td><td>${adviceCell(a.next, adv.base, withP)}</td>${showTop ? `<td>${a.top.rank !== a.next.rank ? adviceCell(a.top, adv.base, withP) : '—'}</td>` : ''}</tr>`).join('')}</tbody>
+        <td class="num">${a.from} → ${a.top.rank}</td><td>${adviceCell(a.top, adv.base, withP)}</td></tr>`).join('')}</tbody>
     </table></div>
-    <p class="note">Pruebo a subir de rango a cada Pokémon de tu equipo y a los mejores del banquillo, uno cada vez, y rehago el equipo como lo haría el juego. «Banquillo» son Pokémon que ahora no entran en el equipo; si al subirlos entran, lo indico. ${withP ? 'El porcentaje es la estimación rápida del modelo de duelos del juego; el «valor» es la suma del valor de counter del equipo.' : 'El porcentaje es cuánto sube la puntuación total del equipo.'}</p></div>`;
+    <p class="note">Pruebo a subir a rango ${adv.cap} a cada Pokémon de tu equipo y a los mejores del banquillo, uno cada vez, y rehago el equipo como lo haría el juego. «Banquillo» son Pokémon que ahora no entran en el equipo; si al subirlos entran, lo indico. ${withP ? 'El porcentaje es la estimación rápida del modelo de duelos del juego; el «valor» es la suma del valor de counter del equipo.' : 'El porcentaje es cuánto sube la puntuación total del equipo.'}</p></div>`;
 }
 
 // --- Comparar equipos: el sugerido frente a uno elegido por ti, en las mismas condiciones ---
@@ -375,7 +388,7 @@ const COMPARE = new Map();
 function compareCard(panel, { key, size, suggested, rules = {}, real = false, evaluate, metric = 'Victorias' }) {
   const sugg = suggested.filter(Boolean);
   let st = COMPARE.get(key);
-  if (!st) { st = { slots: sugg.map((m) => ({ uid: m.uid, rank: null })), runs: 200, result: null }; COMPARE.set(key, st); }
+  if (!st) { st = { slots: sugg.map((m) => ({ uid: m.uid, rank: m.rank || 0 })), runs: 200, result: null }; COMPARE.set(key, st); }
   const box = document.createElement('div');
   box.className = 'card compare';
   panel.appendChild(box);
@@ -419,7 +432,7 @@ function compareCard(panel, { key, size, suggested, rules = {}, real = false, ev
       tr.querySelector('.c-rank')?.addEventListener('change', (e) => { st.slots[i].rank = +e.target.value; reset(); });
       tr.querySelector('.c-del')?.addEventListener('click', () => { st.slots.splice(i, 1); reset(); });
     });
-    box.querySelector('.c-copy').addEventListener('click', () => { st.slots = sugg.map((m) => ({ uid: m.uid, rank: null })); reset(); });
+    box.querySelector('.c-copy').addEventListener('click', () => { st.slots = sugg.map((m) => ({ uid: m.uid, rank: m.rank || 0 })); reset(); });
     box.querySelector('.c-clear').addEventListener('click', () => { st.slots = []; reset(); });
     box.querySelector('.c-runs')?.addEventListener('change', (e) => { st.runs = +e.target.value; });
     box.querySelector('.c-go').addEventListener('click', async (e) => {
@@ -553,7 +566,7 @@ function viewBloc(panel) {
   const step = panel.dataset.step != null ? +panel.dataset.step : Math.min(steps.length - 1, Number.isFinite(last) ? last : 0);
   panel.insertAdjacentHTML('beforeend', `<div class="controls"><label>Escalón del jefe<select id="step">${steps.map((s, i) => `<option value="${i}" ${i === step ? 'selected' : ''}>${i + 1}. Nv. ${s.lv}${s.r ? ' · rango ' + s.r : ''}</option>`).join('')}</select></label></div>`);
   $('#step').addEventListener('change', (e) => { panel.dataset.step = e.target.value; render(); });
-  const r = E.blocTeam(MONS, boss, step, taste);
+  const r = E.blocTeam(pool(), boss, step, taste);
   const tasteTxt = taste === 'all' ? 'todos los gustos' : `le gusta ${taste}`;
   const bestTxt = SAVE.bloc?.best ? ` Tu mejor marca: escalón ${SAVE.bloc.best}.` : '';
   panel.insertAdjacentHTML('beforeend', foeCard(boss, { level: r.boss.level, title: `Jefe del bloque de hoy (${DAY.bloc.day})`, tags: [`${fmt(r.boss.hp)} PS`, tasteTxt],
@@ -569,16 +582,18 @@ function viewBloc(panel) {
         { h: 'Aguanta', num: true, v: (x) => fmt(x.survives, 1) },
       ])}
       <p class="note">${RULES_NOTE} El jefe del bloque se pelea con ${GAME.config.BLOC_BOSS.TEAM} Pokémon. El orden combina el daño por segundo contra el jefe con lo que aguanta cada uno sus ataques (estimación de la simulación del juego).</p></div>`);
-  const adv = E.rankUpAdvice(MONS, { row: E.blocRower(r.boss), size: GAME.config.BLOC_BOSS.TEAM, score: (t) => ({ v: t.reduce((a, x) => a + x.value, 0) }) });
-  panel.insertAdjacentHTML('beforeend', rankAdviceCard(adv, { withP: false }));
+  if (!R5) {
+    const adv = E.rankUpAdvice(MONS, { row: E.blocRower(r.boss), size: GAME.config.BLOC_BOSS.TEAM, score: (t) => ({ v: t.reduce((a, x) => a + x.value, 0) }) });
+    panel.insertAdjacentHTML('beforeend', rankAdviceCard(adv, { withP: false }));
+  }
   const rower = E.blocRower(r.boss);
-  compareCard(panel, { key: `bloc:${boss}:${step}`, size: GAME.config.BLOC_BOSS.TEAM, suggested: r.team.map((x) => x.mon), metric: 'Puntuación contra el jefe',
+  compareCard(panel, { key: `bloc:${R5 ? 'r5:' : ''}${boss}:${step}`, size: GAME.config.BLOC_BOSS.TEAM, suggested: r.team.map((x) => x.mon), metric: 'Puntuación contra el jefe',
     evaluate: async (t) => ({ v: withRanks(t).reduce((a, m) => a + rower(m).value, 0) }) });
 }
 
 function viewWorldBoss(panel) {
   const used = new Set(Object.keys(SAVE.wb?.used || {}));
-  const { team, ranking } = E.worldBossTeam(MONS, { exclude: used });
+  const { team, ranking } = E.worldBossTeam(pool(), { exclude: used });
   panel.insertAdjacentHTML('beforeend', `<div class="card"><h2>Jefe mundial</h2>
     <p>Contra el jefe mundial el tipo no importa: el daño de cada Pokémon es su <strong>Ataque o Ataque Especial más alto</strong> (con el bonus shiny y el de rango). El juego no deja repetir la misma especie en el equipo ni llevar más de una mega. Aquí no hay victoria o derrota: cuenta el daño total.</p></div>
     <div class="card"><h3>Tu mejor equipo (${team.length})</h3><div class="grid">${team.map((r, i) => `<div class="mon">
@@ -586,7 +601,7 @@ function viewWorldBoss(panel) {
       ${typesOf(r.mon.id)} ${extras(r.mon)}<dl><dt>Potencia</dt><dd>${fmt(r.power)}</dd></dl></div>`).join('')}</div>
       ${rankingTable(ranking, [{ h: 'Potencia', num: true, v: (r) => fmt(r.power) }])}
       ${used.size ? `<p class="note">He quitado ${used.size} Pokémon que ya atacaron hoy.</p>` : ''}</div>`);
-  compareCard(panel, { key: 'wb', size: GAME.config.WORLDBOSS.TEAM, suggested: team.map((r) => r.mon), metric: 'Potencia total',
+  compareCard(panel, { key: R5 ? 'wb:r5' : 'wb', size: GAME.config.WORLDBOSS.TEAM, suggested: team.map((r) => r.mon), metric: 'Potencia total',
     evaluate: async (t) => ({ v: withRanks(t).reduce((a, m) => a + E.wbPower(m), 0) }) });
 }
 
@@ -607,7 +622,7 @@ function viewTower(panel) {
   const types = [t1, t2].filter(Boolean);
   const pool = E.towerPool(types);
   const foes = pool.map((id) => ({ id, level }));
-  const { team, ranking } = E.teamVsMany(MONS, foes, GAME.config.TEAM_SIZE);
+  const { team, ranking } = E.teamVsMany(pool(), foes, GAME.config.TEAM_SIZE);
   // Probabilidad media contra plantas al azar de esta lista (cada planta saca T.SIZE rivales).
   // Siempre las mismas plantas para la misma planta y tipos, así se pueden comparar equipos.
   const draws = 40;
@@ -634,7 +649,7 @@ function viewTower(panel) {
     }).join('')}</div>
     ${rankingTable(ranking, [{ h: 'Eficacia media', num: true, v: (r) => fmt(100 * r.avg) + ' %' }])}
     <p class="note">${RULES_NOTE} Las plantas de la torre sacan 3 rivales al azar de esta lista cada semana, así que el equipo busca cubrir a todos: cada rival cuenta lo que vale contra él tu mejor Pokémon del equipo.</p></div>`);
-  compareCard(panel, { key: `tower:${floor}:${types.join()}`, size: GAME.config.TEAM_SIZE, suggested: team.map((r) => r.mon),
+  compareCard(panel, { key: `tower:${R5 ? 'r5:' : ''}${floor}:${types.join()}`, size: GAME.config.TEAM_SIZE, suggested: team.map((r) => r.mon),
     metric: `Victorias (media de ${draws} plantas)`, evaluate: async (t) => ({ p: towerP(withRanks(t)) }) });
 }
 
@@ -787,14 +802,16 @@ function zoneSection(panel, z, tier, { note = '' } = {}) {
   }) + '<div class="card" id="zone-team"></div>');
   const box = $('#zone-team');
   const token = renderToken;
+  const minRank = R5 ? RANK_MAX() : 0;
+  const ranked = (uids) => withRank(uids.map((u) => monByUid(u)).filter(Boolean), minRank);
   const show = (uids, head) => {
-    const rows = uids.map((u) => monByUid(u)).filter(Boolean).map((m) => ({ mon: m, ...E.counter(m, foe) }));
+    const rows = ranked(uids).map((m) => ({ mon: m, ...E.counter(m, foe) }));
     box.innerHTML = `<div class="team-head"><h3>Tu mejor equipo (${rows.length})</h3>${head}</div>${counterCards(rows, foe)}`;
   };
-  const first = zoneCandidates(z, tier, 0)[0];
+  const first = zoneCandidates(z, tier, minRank)[0];
   show(first, progressHtml(0, 1, 'Preparando el motor del juego…'));
   SIM.ready()
-    .then(() => optimizeZone(z, tier, 0, (d, t) => {
+    .then(() => optimizeZone(z, tier, minRank, (d, t) => {
       if (token !== renderToken) return;
       const bar = box.querySelector('.progress');
       if (bar) bar.outerHTML = progressHtml(d, t, 'Simulando combates reales…');
@@ -808,20 +825,22 @@ function zoneSection(panel, z, tier, { note = '' } = {}) {
         const c = GAME.config.ELITE?.CHROMA?.CATCH ?? 0.01, p = best.wins / best.done;
         box.insertAdjacentHTML('beforeend', `<p class="note">${p > 0
           ? `Ganas un ${fmt(100 * p)} % y cada victoria tiene un ${fmt(100 * c)} % de captura: de media, unos <b>${fmt(1 / (p * c))} combates</b> para ${tier === SHINY ? 'capturarla shiny' : 'capturarla'}.`
-          : 'Con este equipo no ganas este combate, así que no podrías capturarla: mira abajo a quién subir de rango.'}</p>`);
+          : `Con este equipo no ganas este combate, así que no podrías capturarla${R5 ? '' : ': mira abajo a quién subir de rango'}.`}</p>`);
       }
       box.insertAdjacentHTML('beforeend', `
         <div class="actions"><button class="primary" id="to-sim">Abrir en el simulador</button></div>
-        ${best.wins === 0 ? `<p class="warn">Ninguno de los equipos probados gana este combate. Mira abajo a quién te conviene subir de rango.</p>` : ''}
+        ${best.wins === 0 ? `<p class="warn">Ninguno de los equipos probados gana este combate${R5 ? `, ni siquiera con todos a rango ${minRank}` : '. Mira abajo a quién te conviene subir de rango'}.</p>` : ''}
         <details class="more"><summary>Equipos probados (${cands.length})</summary><div class="table-wrap"><table>
           <thead><tr><th>Equipo</th><th class="num">Victorias</th><th class="num">%</th></tr></thead>
           <tbody>${cands.map((c) => `<tr><td>${teamNames(c.uids)}${[...c.uids].sort().join() === savedKey ? ' <span class="tag">tu equipo guardado</span>' : ''}</td><td class="num">${c.wins} / ${c.done}</td><td class="num">${fmt(100 * c.wins / c.done)} %</td></tr>`).join('')}</tbody>
         </table></div></details>
         <p class="note">${RULES_NOTE} Primero simulo 30 combates con cada equipo candidato y luego repito muchos más con el mejor. El «±» es el margen de error de la simulación.</p>`);
-      $('#to-sim').addEventListener('click', () => openInSim(z.id, tier, best.uids));
-      panel.insertAdjacentHTML('beforeend', '<div class="card" id="rank-advice"></div>');
-      zoneAdviceBox($('#rank-advice'), z, tier, res, token);
-      compareCard(panel, { key: `zone:${z.id}:${tier}`, size: GAME.config.TEAM_SIZE, suggested: best.uids.map(monByUid), rules: zoneRules(tier), real: true, evaluate: realZoneEval(z, tier) });
+      $('#to-sim').addEventListener('click', () => openInSim(z.id, tier, best.uids, res.ranks));
+      if (!R5) {
+        panel.insertAdjacentHTML('beforeend', '<div class="card" id="rank-advice"></div>');
+        zoneAdviceBox($('#rank-advice'), z, tier, res, token);
+      }
+      compareCard(panel, { key: `zone:${R5 ? 'r5:' : ''}${z.id}:${tier}`, size: GAME.config.TEAM_SIZE, suggested: ranked(best.uids), rules: zoneRules(tier), real: true, evaluate: realZoneEval(z, tier) });
     })
     .catch((err) => {
       if (err instanceof Cancelled || token !== renderToken) return;
@@ -837,19 +856,20 @@ function zoneSection(panel, z, tier, { note = '' } = {}) {
 // Todas las variantes se juegan con la misma semilla que el equipo de partida (mismos «dados»).
 const ADVICE_RUNS = 100;
 const ADVICE_BENCH = 3;
-const adviceCap = (tier) => (tier ? Math.min(effTier(tier), RANK_MAX()) : RANK_MAX());
+// Las sugerencias de rango prueban siempre a subir al rango máximo (5).
+const adviceCap = () => RANK_MAX();
 function zoneAdviceVariants(z, tier, best) {
   const cap = adviceCap(tier);
   const foe = E.zoneFoe(z, effTier(tier));
   const rules = zoneRules(tier);
   const team = best.uids.map(monByUid).filter(Boolean);
   const out = team.filter((m) => (m.rank || 0) < cap)
-    .map((m) => ({ mon: m, from: m.rank || 0, to: (m.rank || 0) + 1, uids: best.uids, inTeam: true }));
+    .map((m) => ({ mon: m, from: m.rank || 0, to: cap, uids: best.uids, inTeam: true }));
   const inTeam = new Set(best.uids);
   // Los del equipo, del más flojo al más fuerte contra este jefe: el primero que deje sitio es el que sale.
   const weakFirst = team.map((m, i) => ({ i, v: E.counter(m, foe).value })).sort((a, b) => a.v - b.v);
   const bench = MONS.filter((m) => !inTeam.has(m.uid) && (m.rank || 0) < cap)
-    .map((m) => ({ m, v: E.counter({ ...m, rank: (m.rank || 0) + 1 }, foe).value }))
+    .map((m) => ({ m, v: E.counter({ ...m, rank: cap }, foe).value }))
     .sort((a, b) => b.v - a.v);
   let n = 0;
   for (const { m, v } of bench) {
@@ -859,7 +879,7 @@ function zoneAdviceVariants(z, tier, best) {
       const rest = team.filter((_, i) => i !== w.i);
       if (!E.fits(rest, m, rules)) continue;
       const uids = best.uids.map((u, i) => (i === w.i ? m.uid : u));
-      out.push({ mon: m, from: m.rank || 0, to: (m.rank || 0) + 1, uids, inTeam: false, out: team[w.i] });
+      out.push({ mon: m, from: m.rank || 0, to: cap, uids, inTeam: false, out: team[w.i] });
       n++;
       break;
     }
@@ -870,12 +890,12 @@ function zoneAdviceVariants(z, tier, best) {
 function zoneAdviceBox(box, z, tier, res, token) {
   const cap = adviceCap(tier);
   const head = `<h3>¿A quién subo de rango?</h3>`;
-  const capNote = tier ? `En ${tierName(tier)} cada rango por encima de ${effTier(tier)} solo cuenta un ${fmt(100 * (GAME.config.ELITE?.OVER ?? 0.1))} %, así que solo te propongo subir hasta rango ${cap}.` : '';
+  const capNote = tier ? `Ojo: en ${tierName(tier)} cada rango por encima de ${effTier(tier)} solo cuenta un ${fmt(100 * (GAME.config.ELITE?.OVER ?? 0.1))} % (así lo hace el juego); el cálculo ya lo tiene en cuenta.` : '';
   const paint = (adv) => {
     const rows = adv.rows.slice().sort((a, b) => b.wins - a.wins);
     const pct = (w) => (100 * w) / adv.runs;
     box.innerHTML = `${head}
-      <p>Con tu mejor equipo ganas <b>${fmt(pct(adv.base))} %</b> en esta prueba (${adv.runs} combates reales). Si solo pudieras subir un rango a un Pokémon:</p>
+      <p>Con tu mejor equipo ganas <b>${fmt(pct(adv.base))} %</b> en esta prueba (${adv.runs} combates reales). Si subieras a rango ${cap} a un solo Pokémon:</p>
       ${rows.length ? `<div class="table-wrap"><table class="advice">
         <thead><tr><th>#</th><th>Pokémon</th><th class="num">Rango</th><th>Victorias</th><th></th></tr></thead>
         <tbody>${rows.map((r, i) => `<tr><td>${i + 1}</td><td>${monLabel(r.mon)} <span class="muted">Nv. ${r.mon.level}</span>${r.inTeam ? '' : ` <span class="tag">banquillo</span><br><small class="muted">entra por ${esc(spName(r.out.id))}${r.out.shiny ? ' ★' : ''}</small>`}</td>
@@ -883,7 +903,7 @@ function zoneAdviceBox(box, z, tier, res, token) {
           <td><b>${fmt(pct(r.wins))} %</b> <span class="delta ${r.wins > adv.base ? 'up' : ''}">${signed(pct(r.wins - adv.base))}</span></td>
           <td><button class="link" data-try="${i}">Probar</button></td></tr>`).join('')}</tbody>
       </table></div>` : `<p class="muted">Los Pokémon de tu equipo ya están en rango ${cap} y no hay nadie en el banquillo que mejore al subir.</p>`}
-      <p class="note">${capNote} Cada fila juega los mismos ${adv.runs} combates que tu equipo actual (misma secuencia de azar), cambiando solo ese rango, para que la diferencia sea fiable. Diferencias de 1–3 puntos pueden ser azar: pulsa «Probar» para simular más combates en el simulador. «Banquillo» son Pokémon que ahora no van en el equipo y que entrarían en lugar del indicado.</p>`;
+      <p class="note">${capNote} Cada fila juega los mismos ${adv.runs} combates que tu equipo actual (misma secuencia de azar), cambiando solo el rango de ese Pokémon, para que la diferencia sea fiable. Diferencias de 1–3 puntos pueden ser azar: pulsa «Probar» para simular más combates en el simulador. «Banquillo» son Pokémon que ahora no van en el equipo y que entrarían en lugar del indicado.</p>`;
     box.querySelectorAll('[data-try]').forEach((b) => b.addEventListener('click', () => {
       const r = rows[+b.dataset.try];
       openInSim(z.id, tier, r.uids, { [r.mon.uid]: r.to });
@@ -892,10 +912,10 @@ function zoneAdviceBox(box, z, tier, res, token) {
   if (res.advice) return paint(res.advice);
   const { variants } = zoneAdviceVariants(z, tier, res.best);
   if (!variants.length) {
-    box.innerHTML = `${head}<p class="muted">Tu equipo ya está en rango ${cap} y nadie del banquillo lo mejora subiendo un rango.</p>${capNote ? `<p class="note">${capNote}</p>` : ''}`;
+    box.innerHTML = `${head}<p class="muted">Tu equipo ya está en rango ${cap} y nadie del banquillo lo mejora subiéndolo a rango ${cap}.</p>${capNote ? `<p class="note">${capNote}</p>` : ''}`;
     return;
   }
-  box.innerHTML = `${head}<p>Pruebo, con combates reales, qué pasa si subes un rango a cada Pokémon de tu equipo y a los ${ADVICE_BENCH} mejores del banquillo (${variants.length} pruebas de ${ADVICE_RUNS} combates).</p>
+  box.innerHTML = `${head}<p>Pruebo, con combates reales, qué pasa si subes a rango ${cap} a cada Pokémon de tu equipo y a los ${ADVICE_BENCH} mejores del banquillo (${variants.length} pruebas de ${ADVICE_RUNS} combates).</p>
     ${capNote ? `<p class="note">${capNote}</p>` : ''}<div class="actions"><button class="primary" id="advice-go">Calcular a quién subir</button></div>`;
   box.querySelector('#advice-go').addEventListener('click', async (e) => {
     e.target.disabled = true;

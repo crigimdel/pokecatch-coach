@@ -341,7 +341,7 @@ export function createEngine(game, save = null) {
   }
 
   // --- ¿A quién subir de rango? -------------------------------------------------------------
-  // Para cada Pokémon que aún puede subir (hasta `cap`), le sube un rango y, aparte, hasta `cap`;
+  // Para cada Pokémon que aún puede subir, lo sube hasta `cap` (por defecto, el rango máximo);
   // rehace el equipo como el juego (voraz por valor, con las reglas de equipo) y mide cuánto mejora.
   //  row(m)       -> { mon, value, ... }  valor de un Pokémon contra el rival
   //  score(team)  -> { p?, v }            p = probabilidad de victoria (opcional), v = valor total
@@ -375,12 +375,11 @@ export function createEngine(game, save = null) {
         return { rank: r, team, ...s, dp: s.p != null && s0.p != null ? s.p - s0.p : null, dv: s.v - s0.v,
           joins: !inTeam.has(m.uid) && team.some((t) => t.mon.uid === m.uid), changed: !sameTeam(team) };
       };
-      const next = tryRank(from + 1);
-      const top = cap > from + 1 ? tryRank(cap) : next;
-      if (inTeam.has(m.uid) || next.joins || top.joins) out.push({ mon: m, from, inTeam: inTeam.has(m.uid), next, top });
+      const top = tryRank(cap);
+      if (inTeam.has(m.uid) || top.joins) out.push({ mon: m, from, inTeam: inTeam.has(m.uid), top });
     }
-    const key = (a) => [a.next.dp ?? 0, a.next.dv, a.top.dp ?? 0, a.top.dv];
-    out.sort((a, b) => { const ka = key(a), kb = key(b); return kb[0] - ka[0] || kb[1] - ka[1] || kb[2] - ka[2] || kb[3] - ka[3]; });
+    const key = (a) => [a.top.dp ?? 0, a.top.dv];
+    out.sort((a, b) => { const ka = key(a), kb = key(b); return kb[0] - ka[0] || kb[1] - ka[1]; });
     return { cap, base: s0, team: base, list: out };
   }
 
