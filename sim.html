@@ -41,6 +41,7 @@
   let parentWin = null;
   let SNAP = null;
   let cancelled = new Set();
+  let nostartInfo = '';
   const send = (msg) => parentWin && parentWin.postMessage(msg, '*');
 
   // Ceder el hilo sin depender de setTimeout (los iframes ocultos pueden tener temporizadores frenados).
@@ -69,11 +70,23 @@
     st.adv.battle = null;
     st.adv.pending = null;
     // Captura shiny (nivel 6): el juego solo la deja empezar si tu partida está en esa fase («chroma»).
-    const L = a.LegendZones, stage = L.chromaStage;
+    const L = a.LegendZones, stage = L.chromaStage, can = L.eliteCan, state = L.state;
     if (q.tier === 6) L.chromaStage = (id) => (id === q.zone ? 2 : stage(id));
     try {
       return G.sandbox(st, () => {
-        if (!A.startZone(q.zone, q.tier || undefined)) return 'nostart';
+        if (!A.startZone(q.zone, q.tier || undefined)) {
+          // Segundo intento con todas las comprobaciones de zona abiertas.
+          L.chromaStage = (id) => (id === q.zone ? 2 : stage(id));
+          L.eliteCan = () => true;
+          L.state = (z) => (z?.id === q.zone ? 'open' : state(z));
+          if (!A.startZone(q.zone, q.tier || undefined)) {
+            const ze = L.get(q.zone);
+            let info = `zona ${q.zone}, nivel ${q.tier || 0}, existe ${!!ze}`;
+            try { info += `, estado ${state(ze)}, fase shiny ${stage(q.zone)}, mega ${!!ze?.mega}, élite abierta ${L.eliteOpen(ze)}`; } catch (e) { info += ', ' + e.message; }
+            nostartInfo = info;
+            return 'nostart';
+          }
+        }
         for (let i = 0; i < 20000; i++) {
           const evs = A.step() || [];
           // Si el juego cierra la zona (no abierta, fuera de plazo...) el combate no cuenta, aunque lo dé por ganado.
@@ -83,7 +96,7 @@
         return 'timeout';
       });
     } finally {
-      L.chromaStage = stage;
+      L.chromaStage = stage; L.eliteCan = can; L.state = state;
     }
   }
 
@@ -100,7 +113,7 @@
         if (q.seed != null) Math.random = rng(q.seed * 100003 + done);
         try { res = fight(q); } catch (err) { return send({ type: 'done', id: q.id, wins, done, error: 'Error del motor: ' + err.message }); }
         finally { Math.random = nativeRandom; }
-        if (res === 'nostart') return send({ type: 'done', id: q.id, wins, done, error: 'El juego no ha querido empezar este combate.' });
+        if (res === 'nostart') return send({ type: 'done', id: q.id, wins, done, error: `El juego no ha querido empezar este combate (${nostartInfo}).` });
         if (res === 'shut') return send({ type: 'done', id: q.id, wins, done, error: 'El juego ha cerrado esta zona a mitad de combate, así que no puedo simularla.' });
         if (res === 'timeout') return send({ type: 'done', id: q.id, wins, done, error: 'El combate no terminaba.' });
         done++;
