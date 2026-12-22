@@ -1,5 +1,5 @@
-import { createEngine, monsFromSave } from './engine.js?v=20261222b';
-import { createRealSim } from './realsim.js?v=20261222b';
+import { createEngine, monsFromSave } from './engine.js?v=20261222c';
+import { createRealSim } from './realsim.js?v=20261222c';
 
 const GAME_ORIGIN = 'https://pokecatch-online.app';
 const SAVE_KEY = 'pokecatch-coach-save';
@@ -398,19 +398,26 @@ function viewMega(panel) {
   if (!w || !GAME.species[w.boss]) return panel.insertAdjacentHTML('beforeend', '<div class="card"><p class="muted">No conozco a este jefe.</p></div>');
   // Élite de la mega-raid: el jefe semanal es una de las zonas de megas legendarias del juego.
   const mz = GAME.zones.find((z) => z.id === w.boss);
-  const mtier = mz ? +(panel.dataset.mtier || 0) : 0;
+  const mtier = mz ? +(panel.dataset.mtier || CAPTURE) : 0;
   if (mz) {
+    const name = esc(spName(mz.id));
     panel.insertAdjacentHTML('beforeend', `<div class="controls"><label>Modo<select id="mtier">
-      <option value="0">Mega-raid (captura)</option>${[1, 2, 3, 4, 5].map((t) => `<option value="${t}" ${t === mtier ? 'selected' : ''}>${tierName(t)} de ${esc(spName(mz.id))}</option>`).join('')}
+      ${[CAPTURE, SHINY, 1, 2, 3, 4, 5].map((t) => `<option value="${t}" ${t === mtier ? 'selected' : ''}>${t === CAPTURE ? `Captura de ${name}` : t === SHINY ? `Captura shiny de ${name}` : `${tierName(t)} de ${name}`}</option>`).join('')}
+      <option value="-1" ${mtier === -1 ? 'selected' : ''}>Estimación rápida (sin motor del juego)</option>
     </select></label></div>`);
     $('#mtier').addEventListener('change', (e) => { panel.dataset.mtier = e.target.value; render(); });
   }
-  if (mtier) {
-    return zoneSection(panel, mz, mtier, { note: 'En el juego, la Élite de una mega legendaria se abre cuando ya la has capturado en su mega-raid.' });
+  const pct = fmt(100 * (GAME.config.ELITE?.CHROMA?.CATCH ?? 0.01));
+  const notes = {
+    [CAPTURE]: `Raid de captura de la mega: cada victoria te da un ${pct} % de capturarla (con Ultra Ball). Cuenta como Élite I para el rango.`,
+    [SHINY]: `Raid de captura shiny: el juego la abre cuando ya has capturado la mega y llegas a esa fase. Usa la dificultad de la Élite V y cada victoria te da un ${pct} % de capturarla shiny.`,
+  };
+  if (mtier > 0) {
+    return zoneSection(panel, mz, mtier, { note: notes[mtier] || 'En el juego, la Élite de una mega legendaria se abre cuando ya la has capturado en su mega-raid.' });
   }
   counterSection(panel, { id: w.boss, level: 100, boss: true }, 6, {
     title: 'Mega-raid semanal', tags: ['Jefe'], advice: true,
-    note: `El juego no publica todos los ajustes de la mega-raid; el cálculo usa las reglas generales de los jefes.${mz ? ' Para su Élite (con combates reales del motor del juego) elige el nivel en «Modo».' : ''}`,
+    note: `Estimación rápida con las reglas generales de los jefes (más optimista que los combates reales).${mz ? ' Para la captura, la captura shiny y la Élite con combates reales, elige en «Modo».' : ''}`,
   });
 }
 
@@ -502,7 +509,12 @@ function viewTower(panel) {
 const ZONE_RESULTS = new Map(); // `${zona}:${nivel}:${rangoMin}` -> { cands, best }
 let SIMSTATE = null;
 const TIER_ROMAN = ['I', 'II', 'III', 'IV', 'V'];
-const tierName = (t) => (t ? `Élite ${TIER_ROMAN[t - 1]}` : 'Zona legendaria');
+// Niveles del juego: 0 zona, 1–5 Élite, 6 captura shiny («chroma», con los ajustes de la Élite V)
+// y 7 captura de la mega-raid (con los de la Élite I).
+const CAPTURE = 7, SHINY = 6;
+const tierName = (t) => (t === CAPTURE ? 'Captura' : t === SHINY ? 'Captura shiny' : t ? `Élite ${TIER_ROMAN[t - 1]}` : 'Zona legendaria');
+const effTier = (t) => (t === SHINY ? 5 : t === CAPTURE ? 1 : t);
+const isCapture = (t) => t === CAPTURE || t === SHINY;
 const zoneRules = (tier) => ({ legendCap: tier ? GAME.config.ELITE?.LEGENDS ?? 1 : Infinity });
 const regionName = (k) => GAME.regions.find((r) => r.key === k)?.name || k;
 const sortedZones = () => [...GAME.zones].sort((a, b) => GAME.regions.findIndex((r) => r.key === a.region) - GAME.regions.findIndex((r) => r.key === b.region) || a.id - b.id);
@@ -529,7 +541,7 @@ function bindZonePicker(root, onZone) {
   }));
   root.querySelectorAll('.zone-picker [data-zone]').forEach((b) => b.addEventListener('click', () => onZone(+b.dataset.zone)));
 }
-const tierOptions = (tier) => `<option value="0">Zona legendaria</option>${[1, 2, 3, 4, 5].map((t) => `<option value="${t}" ${t === tier ? 'selected' : ''}>${tierName(t)}</option>`).join('')}`;
+const tierOptions = (tier, z) => `<option value="0">Zona legendaria</option>${[1, 2, 3, 4, 5, ...(z?.kind === 'mega' ? [CAPTURE, SHINY] : [])].map((t) => `<option value="${t}" ${t === tier ? 'selected' : ''}>${tierName(t)}</option>`).join('')}`;
 const monByUid = (uid) => MONS.find((m) => m.uid === uid);
 const teamNames = (uids) => uids.map((u) => { const m = monByUid(u); return m ? monLabel(m) : '?'; }).join(', ');
 const RANK_MAX = () => GAME.config.RANK_MAX ?? 5;
@@ -552,7 +564,7 @@ function greedy(rows, size, rules) {
 // Equipos candidatos: el del juego (por «valor»), uno más ofensivo, uno más resistente, variantes
 // quitando a cada miembro del primero y, si existe, el equipo que tienes guardado para esa Élite.
 function zoneCandidates(z, tier, minRank) {
-  const foe = E.zoneFoe(z, tier);
+  const foe = E.zoneFoe(z, effTier(tier));
   const size = GAME.config.TEAM_SIZE;
   const rules = zoneRules(tier);
   const rows = withRank(MONS, minRank).map((m) => ({ mon: m, ...E.counter(m, foe) }));
@@ -618,19 +630,21 @@ function simUnavailable(err) {
 function viewZones(panel) {
   const zones = sortedZones();
   const zid = panel.dataset.zone ? +panel.dataset.zone : (+Object.keys(SAVE.elite || {})[0] || zones[0].id);
-  const tier = panel.dataset.tier ? +panel.dataset.tier : 0;
+  const zsel = zones.find((x) => x.id === zid) || zones[0];
+  let tier = panel.dataset.tier ? +panel.dataset.tier : 0;
+  if (isCapture(tier) && zsel.kind !== 'mega') tier = 0;
   panel.insertAdjacentHTML('beforeend', `${zonePicker(zid)}<div class="controls">
-    <label>Dificultad<select id="tier">${tierOptions(tier)}</select></label>
+    <label>Dificultad<select id="tier">${tierOptions(tier, zsel)}</select></label>
   </div>`);
   bindZonePicker(panel, (id) => { panel.dataset.zone = id; render(); });
   $('#tier').addEventListener('change', (e) => { panel.dataset.tier = e.target.value; render(); });
-  zoneSection(panel, zones.find((x) => x.id === zid), tier);
+  zoneSection(panel, zsel, tier);
 }
 
 // Equipo con combates reales contra una zona legendaria o su Élite, y a quién subir de rango.
 // La usan «Legendarios y Élite» y la Élite de la mega-raid.
 function zoneSection(panel, z, tier, { note = '' } = {}) {
-  const foe = E.zoneFoe(z, tier);
+  const foe = E.zoneFoe(z, effTier(tier));
   const cap = zoneRules(tier).legendCap;
   panel.insertAdjacentHTML('beforeend', foeCard(foe.id, {
     level: foe.level, title: tierName(tier), tags: ['Jefe', z.burst ? `Ráfaga: ${moveName(z.burst)}` : ''].filter(Boolean),
@@ -655,6 +669,12 @@ function zoneSection(panel, z, tier, { note = '' } = {}) {
       const { best, cands } = res;
       const savedKey = (SAVE.elite?.[z.id]?.team || []).map((t) => t.uid).sort().join();
       show(best.uids, winBox(best.wins / best.done, `${fmt(best.wins)} de ${fmt(best.done)} combates simulados`, { real: true, n: best.done }));
+      if (isCapture(tier)) {
+        const c = GAME.config.ELITE?.CHROMA?.CATCH ?? 0.01, p = best.wins / best.done;
+        box.insertAdjacentHTML('beforeend', `<p class="note">${p > 0
+          ? `Ganas un ${fmt(100 * p)} % y cada victoria tiene un ${fmt(100 * c)} % de captura: de media, unos <b>${fmt(1 / (p * c))} combates</b> para ${tier === SHINY ? 'capturarla shiny' : 'capturarla'}.`
+          : 'Con este equipo no ganas este combate, así que no podrías capturarla: mira abajo a quién subir de rango.'}</p>`);
+      }
       box.insertAdjacentHTML('beforeend', `
         <div class="actions"><button class="primary" id="to-sim">Abrir en el simulador</button></div>
         ${best.wins === 0 ? `<p class="warn">Ninguno de los equipos probados gana este combate. Mira abajo a quién te conviene subir de rango.</p>` : ''}
@@ -681,10 +701,10 @@ function zoneSection(panel, z, tier, { note = '' } = {}) {
 // Todas las variantes se juegan con la misma semilla que el equipo de partida (mismos «dados»).
 const ADVICE_RUNS = 100;
 const ADVICE_BENCH = 3;
-const adviceCap = (tier) => (tier ? Math.min(tier, RANK_MAX()) : RANK_MAX());
+const adviceCap = (tier) => (tier ? Math.min(effTier(tier), RANK_MAX()) : RANK_MAX());
 function zoneAdviceVariants(z, tier, best) {
   const cap = adviceCap(tier);
-  const foe = E.zoneFoe(z, tier);
+  const foe = E.zoneFoe(z, effTier(tier));
   const rules = zoneRules(tier);
   const team = best.uids.map(monByUid).filter(Boolean);
   const out = team.filter((m) => (m.rank || 0) < cap)
@@ -714,7 +734,7 @@ function zoneAdviceVariants(z, tier, best) {
 function zoneAdviceBox(box, z, tier, res, token) {
   const cap = adviceCap(tier);
   const head = `<h3>¿A quién subo de rango?</h3>`;
-  const capNote = tier ? `En ${tierName(tier)} cada rango por encima de ${tier} solo cuenta un ${fmt(100 * (GAME.config.ELITE?.OVER ?? 0.1))} %, así que solo te propongo subir hasta rango ${cap}.` : '';
+  const capNote = tier ? `En ${tierName(tier)} cada rango por encima de ${effTier(tier)} solo cuenta un ${fmt(100 * (GAME.config.ELITE?.OVER ?? 0.1))} %, así que solo te propongo subir hasta rango ${cap}.` : '';
   const paint = (adv) => {
     const rows = adv.rows.slice().sort((a, b) => b.wins - a.wins);
     const pct = (w) => (100 * w) / adv.runs;
@@ -877,7 +897,8 @@ function viewSim(panel) {
   SIMSTATE ||= defaultSimState();
   const st = SIMSTATE;
   const z = sortedZones().find((x) => x.id === st.zone) || sortedZones()[0];
-  const foe = E.zoneFoe(z, st.tier);
+  if (isCapture(st.tier) && z.kind !== 'mega') st.tier = 0;
+  const foe = E.zoneFoe(z, effTier(st.tier));
   const size = GAME.config.TEAM_SIZE;
   const rmax = RANK_MAX();
   const problems = simProblems(st);
@@ -886,7 +907,7 @@ function viewSim(panel) {
   panel.insertAdjacentHTML('beforeend', `<p class="lead">Elige un combate y un equipo, ajusta el rango de cada Pokémon hasta donde podrías subirlo y simula. Cada combate se juega entero con el motor del propio juego, en tu navegador.</p>
     ${zonePicker(z.id)}
     <div class="controls">
-      <label>Dificultad<select id="s-tier">${tierOptions(st.tier)}</select></label>
+      <label>Dificultad<select id="s-tier">${tierOptions(st.tier, z)}</select></label>
       <label>Rango hasta el que puedes subir<select id="s-minrank"><option value="0">El que tienen ahora</option>${Array.from({ length: rmax }, (_, i) => i + 1).map((r) => `<option value="${r}" ${r === st.minRank ? 'selected' : ''}>Todos al menos a rango ${r}</option>`).join('')}</select></label>
     </div>
     ${foeCard(foe.id, { level: foe.level, title: tierName(st.tier), tags: ['Jefe'] })}
@@ -919,7 +940,7 @@ function viewSim(panel) {
       <button class="primary" id="s-go" ${problems.length ? 'disabled' : ''}>Simular</button>
     </div>
     <div id="s-result"></div>
-    <p class="note">${RULES_NOTE}${st.tier ? ` En la Élite, cada rango por encima del nivel de Élite (${TIER_ROMAN[st.tier - 1]}) solo cuenta un ${fmt(100 * (GAME.config.ELITE?.OVER ?? 0.1))} %, como en el juego.` : ''} El orden importa: el primero es el que empieza el combate.</p>
+    <p class="note">${RULES_NOTE}${st.tier ? ` En la Élite, cada rango por encima del nivel de Élite (${TIER_ROMAN[effTier(st.tier) - 1]}) solo cuenta un ${fmt(100 * (GAME.config.ELITE?.OVER ?? 0.1))} %, como en el juego.` : ''} El orden importa: el primero es el que empieza el combate.</p>
     </div>`);
 
   bindZonePicker(panel, (id) => { st.zone = id; reset(); });

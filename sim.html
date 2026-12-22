@@ -68,16 +68,23 @@
     st.eventTeams['zone:' + q.zone] = [...q.uids];
     st.adv.battle = null;
     st.adv.pending = null;
-    return G.sandbox(st, () => {
-      if (!A.startZone(q.zone, q.tier || undefined)) return 'nostart';
-      for (let i = 0; i < 20000; i++) {
-        const evs = A.step() || [];
-        // Si el juego cierra la zona (no abierta, fuera de plazo...) el combate no cuenta, aunque lo dé por ganado.
-        if (evs.some((e) => SHUT.has(e.type))) return 'shut';
-        for (const e of evs) if (END.has(e.type)) return e.type;
-      }
-      return 'timeout';
-    });
+    // Captura shiny (nivel 6): el juego solo la deja empezar si tu partida está en esa fase («chroma»).
+    const L = a.LegendZones, stage = L.chromaStage;
+    if (q.tier === 6) L.chromaStage = (id) => (id === q.zone ? 2 : stage(id));
+    try {
+      return G.sandbox(st, () => {
+        if (!A.startZone(q.zone, q.tier || undefined)) return 'nostart';
+        for (let i = 0; i < 20000; i++) {
+          const evs = A.step() || [];
+          // Si el juego cierra la zona (no abierta, fuera de plazo...) el combate no cuenta, aunque lo dé por ganado.
+          if (evs.some((e) => SHUT.has(e.type))) return 'shut';
+          for (const e of evs) if (END.has(e.type)) return e.type;
+        }
+        return 'timeout';
+      });
+    } finally {
+      L.chromaStage = stage;
+    }
   }
 
   async function run(q) {
@@ -126,6 +133,7 @@
           // Simular cualquier zona aunque en tu partida esté «cerrada» (p. ej. una mega legendaria que
           // ya no está o que aún no has capturado): el juego la cortaría con una victoria falsa.
           a.LegendZones.shut = () => false;
+          a.LegendZones.eliteOpen = () => true;
           SNAP = JSON.stringify(a.Game.S);
           send({ type: 'ready', ok: true, mons: a.Game.S.mons.length });
         } else if (Date.now() - t0 > 30000) {
