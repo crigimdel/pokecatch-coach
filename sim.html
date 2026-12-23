@@ -67,8 +67,8 @@
     }
     st.eventTeams ||= {};
     st.eventTeams['zone:' + q.zone] = [...q.uids];
-    st.adv.battle = null;
-    st.adv.pending = null;
+    // El juego crea `adv` la primera vez que lo necesita: en partidas que aún no lo tienen llega a null.
+    if (st.adv) { st.adv.battle = null; st.adv.pending = null; }
     // Simular cualquier zona aunque en tu partida esté «cerrada» o sin abrir (Élite no desbloqueada,
     // mega que ya no está, fase de la captura shiny...). Se hace en cada combate porque el juego puede
     // rehacer su lista de zonas legendarias después de arrancar (y con ella, quitar estos cambios).
