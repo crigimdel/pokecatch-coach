@@ -1,5 +1,5 @@
-import { createEngine, monsFromSave } from './engine.js?v=20261222h';
-import { createRealSim } from './realsim.js?v=20261222h';
+import { createEngine, monsFromSave } from './engine.js?v=20261224b';
+import { createRealSim } from './realsim.js?v=20261224b';
 
 const GAME_ORIGIN = 'https://pokecatch-online.app';
 const SAVE_KEY = 'pokecatch-coach-save';
@@ -33,7 +33,7 @@ const teamPool = () => (NOLEG ? MONS.filter((m) => !E.isLegend(m.id)) : MONS);
 const legKey = () => (NOLEG ? 'noleg:' : '');
 // «Mejor equipo a rango 5»: tus Pokémon como si todos estuvieran a rango 5 (los que ya lo están, igual).
 const r5 = (ms) => withRank(ms, RANK_MAX());
-const TEAM_TABS = ['raids', 'mega', 'bloc', 'wb', 'tower', 'zones', 'custom'];
+const TEAM_TABS = ['raids', 'mega', 'bloc', 'wb', 'tower', 'zones', 'elite5', 'custom'];
 
 // --------------------------------------------------------------------------------------------
 // Arranque
@@ -210,7 +210,7 @@ function renderTrainer() {
   $('#forget').addEventListener('click', () => {
     localStorage.removeItem(SAVE_KEY);
     SAVE = null; MONS = []; E = null;
-    SIM?.destroy(); SIM = null; ZONE_RESULTS.clear(); COMPARE.clear(); SIMSTATE = null;
+    SIM?.destroy(); SIM = null; ZONE_RESULTS.clear(); E5_ERRORS.clear(); COMPARE.clear(); SIMSTATE = null;
     showOnboarding();
   });
 }
@@ -242,6 +242,7 @@ const TABS = [
   ['wb', 'Jefe mundial'],
   ['tower', 'Torre'],
   ['zones', 'Legendarios y Élite'],
+  ['elite5', 'Todas las Élite V'],
   ['sim', 'Simulador'],
   ['custom', 'Cualquier Pokémon'],
 ];
@@ -262,7 +263,7 @@ function renderTabs() {
 function render() {
   if (!E) return;
   const panel = $('#panel');
-  const views = { raids: viewRaids, mega: viewMega, bloc: viewBloc, wb: viewWorldBoss, tower: viewTower, zones: viewZones, sim: viewSim, custom: viewCustom };
+  const views = { raids: viewRaids, mega: viewMega, bloc: viewBloc, wb: viewWorldBoss, tower: viewTower, zones: viewZones, elite5: viewElite5, sim: viewSim, custom: viewCustom };
   renderToken++;
   SIM?.cancelAll();
   panel.innerHTML = '';
@@ -767,17 +768,20 @@ function zoneCandidates(z, tier, minRank) {
   });
 }
 
-async function optimizeZone(z, tier, minRank, onProgress, token) {
-  const key = `${legKey()}${z.id}:${tier}:${minRank}`;
+// opts.screen / opts.final: combates por candidato y con el mejor (menos = más rápido y menos preciso).
+// opts.maxCands: como mucho tantos equipos candidatos; opts.zeroExtra: combates extra si ninguno gana.
+async function optimizeZone(z, tier, minRank, onProgress, token, { screen = 30, final = 300, tag = '', maxCands = Infinity, zeroExtra = 120 } = {}) {
+  const key = `${tag}${legKey()}${z.id}:${tier}:${minRank}`;
   if (ZONE_RESULTS.has(key)) return ZONE_RESULTS.get(key);
-  const cands = zoneCandidates(z, tier, minRank).map((uids) => ({ uids, wins: 0, done: 0 }));
+  const cands = zoneCandidates(z, tier, minRank).slice(0, maxCands).map((uids) => ({ uids, wins: 0, done: 0 }));
   const ranks = ranksFor(MONS, minRank);
-  const SCREEN = 30;
-  const FINAL = 300;
+  const SCREEN = screen;
+  const FINAL = final;
   let total = cands.length * SCREEN + (FINAL - SCREEN);
   let base = 0;
   const stale = () => token !== renderToken;
   const go = async (c, runs) => {
+    if (!runs) return;
     if (stale()) throw new Cancelled();
     const r = await SIM.run({ zone: z.id, tier, uids: c.uids, ranks, runs }, (d) => (stale() ? SIM.cancel(d.id) : onProgress(base + d.done, total)));
     if (r.cancelled) {
@@ -792,7 +796,7 @@ async function optimizeZone(z, tier, minRank, onProgress, token) {
   for (const c of cands) await go(c, SCREEN);
   cands.sort((a, b) => b.wins / b.done - a.wins / a.done);
   const best = cands[0];
-  const extra = best.wins ? FINAL - SCREEN : 120;
+  const extra = best.wins ? FINAL - SCREEN : zeroExtra;
   total = base + extra;
   await go(best, extra);
   const res = { cands, best, ranks };
@@ -818,6 +822,96 @@ function viewZones(panel) {
   bindZonePicker(panel, (id) => { panel.dataset.zone = id; render(); });
   $('#tier').addEventListener('change', (e) => { panel.dataset.tier = e.target.value; render(); });
   zoneSection(panel, zsel, tier);
+}
+
+// Todas las Élite V: tu mejor equipo y su probabilidad de victoria contra cada legendario en Élite V,
+// con combates reales. Para que quepan todos en un par de minutos, cada uno se juega con menos combates
+// que en «Legendarios y Élite» (el margen de error es mayor); desde cada fila se abre el análisis completo.
+const E5_TIER = 5;
+const E5_OPTS = { screen: 8, final: 80, tag: 'e5:', maxCands: 5, zeroExtra: 0 };
+const E5_ERRORS = new Map(); // `${legKey()}${zona}` -> mensaje
+function viewElite5(panel) {
+  const zones = sortedZones();
+  const keyOf = (z) => `${E5_OPTS.tag}${legKey()}${z.id}:${E5_TIER}:0`;
+  const cap = zoneRules(E5_TIER).legendCap;
+  panel.insertAdjacentHTML('beforeend', `<div class="card">
+    <h3>Élite V contra todos los legendarios</h3>
+    <p class="note">Para cada legendario, errante y mega legendaria, el Coach prueba varios equipos de tu colección con combates reales del motor del juego en Élite V y se queda con el que más gana. Como mucho ${cap} legendario y una mega por equipo, como en el juego. Se juegan como mucho 80 combates por legendario para que vaya rápido: pulsa «Ver» para el análisis completo (más combates, mejor equipo a rango ${RANK_MAX()} y a quién subir).</p>
+    <div id="e5-summary"></div>
+  </div>
+  <div class="card"><div class="table-wrap"><table>
+    <thead><tr><th>Legendario</th><th>Tu mejor equipo</th><th class="num">Victorias</th></tr></thead>
+    <tbody id="e5-rows">${zones.map((z) => `<tr data-z="${z.id}"><td><b>${esc(spName(z.id))}</b><div class="muted">${esc(regionName(z.region))}${KIND_TAG[z.kind] ? ` · ${KIND_TAG[z.kind]}` : ''}</div><button type="button" class="e5-open">Ver</button></td>
+      <td class="e5-team muted">—</td><td class="num e5-pct muted">pendiente</td></tr>`).join('')}</tbody>
+  </table></div></div>`);
+  panel.querySelectorAll('.e5-open').forEach((b) => b.addEventListener('click', () => {
+    panel.dataset.zone = b.closest('tr').dataset.z;
+    panel.dataset.tier = E5_TIER;
+    currentTab = 'zones';
+    renderTabs();
+    render();
+  }));
+  const token = renderToken;
+  const rowOf = (z) => panel.querySelector(`#e5-rows tr[data-z="${z.id}"]`);
+  const pctCls = (p) => (p >= 0.7 ? 'good' : p >= 0.4 ? 'mid' : 'bad');
+  const showRow = (z) => {
+    const tr = rowOf(z);
+    if (!tr) return;
+    const res = ZONE_RESULTS.get(keyOf(z));
+    const err = E5_ERRORS.get(legKey() + z.id);
+    if (res) {
+      const p = res.best.wins / res.best.done;
+      // Si ningún equipo gana, cuentan todos los combates jugados (con todos los equipos probados).
+      const n = res.best.wins ? res.best.done : res.cands.reduce((a, c) => a + c.done, 0);
+      const margin = Math.round(100 * 1.96 * Math.sqrt(Math.max(p * (1 - p), 0.25 / n) / n));
+      tr.querySelector('.e5-team').innerHTML = teamNames(res.best.uids);
+      tr.querySelector('.e5-team').classList.remove('muted');
+      tr.querySelector('.e5-pct').outerHTML = `<td class="num e5-pct e5-${pctCls(p)}"><b>${Math.round(100 * p)} %</b><div class="muted">${res.best.wins
+        ? `±${margin}<br>${fmt(res.best.wins)}/${fmt(res.best.done)}`
+        : `ninguno gana<br>${fmt(n)} combates`}</div></td>`;
+    } else if (err) {
+      tr.querySelector('.e5-pct').outerHTML = `<td class="num e5-pct warn" title="${esc(err)}">no se ha podido simular</td>`;
+    }
+  };
+  const summary = () => {
+    const box = panel.querySelector('#e5-summary');
+    if (!box) return;
+    const ps = zones.map((z) => ZONE_RESULTS.get(keyOf(z))).filter(Boolean).map((r) => r.best.wins / r.best.done);
+    const errs = zones.filter((z) => E5_ERRORS.has(legKey() + z.id)).length;
+    const left = zones.length - ps.length - errs;
+    const n = (f) => ps.filter(f).length;
+    box.innerHTML = `${ps.length ? `<p>De ${fmt(ps.length)} legendarios simulados: ganas casi siempre (90 % o más) a <b>${n((p) => p >= 0.9)}</b>, más de la mitad de las veces a <b>${n((p) => p >= 0.5)}</b>, y a <b>${n((p) => p === 0)}</b> no les ganas nunca. Media: <b>${Math.round(100 * ps.reduce((a, b) => a + b, 0) / ps.length)} %</b>.</p>` : ''}
+      ${left ? progressHtml(zones.length - left, zones.length, 'Simulando legendarios…') : ''}
+      ${errs ? `<p class="warn">${errs} no se han podido simular (pasa el dedo o el ratón por encima para ver por qué).</p>` : ''}`;
+  };
+  zones.forEach(showRow);
+  summary();
+  (async () => {
+    try {
+      await SIM.ready();
+    } catch (err) {
+      if (token !== renderToken) return;
+      panel.querySelector('#e5-summary').innerHTML = simUnavailable(err);
+      return;
+    }
+    for (const z of zones) {
+      if (token !== renderToken) return;
+      if (ZONE_RESULTS.has(keyOf(z)) || E5_ERRORS.has(legKey() + z.id)) continue;
+      const tr = rowOf(z);
+      tr?.querySelector('.e5-pct')?.replaceChildren('simulando…');
+      try {
+        await optimizeZone(z, E5_TIER, 0, (d, t) => {
+          const cell = token === renderToken && rowOf(z)?.querySelector('.e5-pct');
+          if (cell) cell.textContent = `simulando… ${Math.round(100 * d / Math.max(t, 1))} %`;
+        }, token, E5_OPTS);
+      } catch (err) {
+        if (err instanceof Cancelled || token !== renderToken) return;
+        E5_ERRORS.set(legKey() + z.id, err.message);
+      }
+      showRow(z);
+      summary();
+    }
+  })();
 }
 
 // Equipo con combates reales contra una zona legendaria o su Élite, y a quién subir de rango.
