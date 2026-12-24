@@ -1,5 +1,5 @@
-import { createEngine, monsFromSave } from './engine.js?v=20261224c';
-import { createRealSim } from './realsim.js?v=20261224c';
+import { createEngine, monsFromSave } from './engine.js?v=20261224d';
+import { createRealSim } from './realsim.js?v=20261224d';
 
 const GAME_ORIGIN = 'https://pokecatch-online.app';
 const SAVE_KEY = 'pokecatch-coach-save';
@@ -197,6 +197,19 @@ function useSave(save, persist) {
   render();
 }
 
+// Cambios a mano en la colección (pestaña «Mi colección»): se aplican sobre la partida guardada en este
+// navegador. Al volver a cargar la partida desde el juego se sustituyen por los datos reales.
+function applyEdits() {
+  SAVE.coachEdits = (SAVE.coachEdits || 0) + 1;
+  MONS = monsFromSave(SAVE).filter((m) => GAME.species[m.id]);
+  E = createEngine(GAME, SAVE);
+  SIM?.destroy();
+  SIM = createRealSim(JSON.stringify(SAVE));
+  ZONE_RESULTS.clear(); E5_ERRORS.clear(); COMPARE.clear(); SIMSTATE = null;
+  try { localStorage.setItem(SAVE_KEY, JSON.stringify(SAVE)); } catch {}
+  renderTrainer();
+}
+
 function renderTrainer() {
   const t = SAVE.trainer || {};
   const shinies = MONS.filter((m) => m.shiny).length;
@@ -205,7 +218,7 @@ function renderTrainer() {
   el.hidden = false;
   el.innerHTML = `<span><b>${esc(t.name || 'Entrenador')}</b>${t.tag ? ' #' + esc(t.tag) : ''}</span>
     <span>${fmt(MONS.length)} Pokémon · <span class="shiny">${fmt(shinies)} ★</span></span>
-    <span class="muted">Partida del ${esc(updated)}</span>
+    <span class="muted">Partida del ${esc(updated)}${SAVE.coachEdits ? ' · con cambios a mano' : ''}</span>
     <button class="link" id="forget">Olvidar partida</button>`;
   $('#forget').addEventListener('click', () => {
     localStorage.removeItem(SAVE_KEY);
@@ -245,6 +258,7 @@ const TABS = [
   ['elite5', 'Todas las Élite V'],
   ['sim', 'Simulador'],
   ['custom', 'Cualquier Pokémon'],
+  ['mine', 'Mi colección'],
 ];
 
 function renderTabs() {
@@ -263,7 +277,7 @@ function renderTabs() {
 function render() {
   if (!E) return;
   const panel = $('#panel');
-  const views = { raids: viewRaids, mega: viewMega, bloc: viewBloc, wb: viewWorldBoss, tower: viewTower, zones: viewZones, elite5: viewElite5, sim: viewSim, custom: viewCustom };
+  const views = { raids: viewRaids, mega: viewMega, bloc: viewBloc, wb: viewWorldBoss, tower: viewTower, zones: viewZones, elite5: viewElite5, sim: viewSim, custom: viewCustom, mine: viewMine };
   renderToken++;
   SIM?.cancelAll();
   panel.innerHTML = '';
@@ -1107,6 +1121,107 @@ function openInSim(zone, tier, uids, ranks = {}) {
   currentTab = 'sim';
   renderTabs();
   render();
+}
+
+// --- Mi colección: editar a mano rangos y niveles, añadir y quitar Pokémon ---
+
+let MINE_Q = '';
+function viewMine(panel) {
+  const R = RANK_MAX(), L = GAME.config.MAX_LEVEL ?? 100;
+  const speciesList = Object.entries(GAME.species).filter(([, sp]) => sp?.n).map(([id, sp]) => [+id, sp.n]).sort((a, b) => a[1].localeCompare(b[1], 'es'));
+  panel.insertAdjacentHTML('beforeend', `<div class="card">
+    <h3>Mi colección</h3>
+    <p class="note">Si subes de rango o de nivel a un Pokémon, o capturas uno nuevo, puedes cambiarlo aquí sin volver a cargar la partida. Los cambios se guardan en este navegador y se usan en todas las pestañas. Cuando vuelvas a cargar tu partida desde el juego, se sustituyen por los datos reales.</p>
+    <form id="mine-add" class="mine-add">
+      <label class="grow">Añadir Pokémon<input id="mine-sp" type="text" list="mine-sp-list" placeholder="Especie (escribe para buscar)" autocomplete="off" required></label>
+      <datalist id="mine-sp-list">${speciesList.map(([, n]) => `<option value="${esc(n)}">`).join('')}</datalist>
+      <label>Nivel<input id="mine-lv" type="number" min="1" max="${L}" value="${L}" inputmode="numeric"></label>
+      <label>Rango<select id="mine-rk">${Array.from({ length: R + 1 }, (_, r) => `<option value="${r}">${r}</option>`).join('')}</select></label>
+      <label class="check"><input id="mine-sh" type="checkbox"> Shiny ★</label>
+      <button class="primary" type="submit">Añadir</button>
+    </form>
+    <p id="mine-msg" class="muted" hidden></p>
+  </div>
+  <div class="card">
+    <div class="controls"><label class="grow">Buscar en tu colección<input id="mine-q" type="search" value="${esc(MINE_Q)}" placeholder="Nombre, o «shiny»" autocomplete="off"></label></div>
+    <div id="mine-list"></div>
+  </div>`);
+  const msg = (t) => { const el = $('#mine-msg'); el.textContent = t; el.hidden = !t; };
+  const byName = new Map(speciesList.map(([id, n]) => [norm(n), id]));
+
+  const drawList = () => {
+    const q = norm(MINE_Q.trim());
+    const wantShiny = /shiny|★/.test(q);
+    const words = q.replace(/shiny|★/g, '').trim();
+    const list = MONS.filter((m) => (!wantShiny || m.shiny) && (!words || norm(spName(m.id)).includes(words)))
+      .sort((a, b) => spName(a.id).localeCompare(spName(b.id), 'es') || (b.shiny - a.shiny) || (b.level - a.level));
+    const MAX = 60;
+    $('#mine-list').innerHTML = `<p class="muted">${fmt(list.length)} de ${fmt(MONS.length)} Pokémon${list.length > MAX ? ` · se muestran los ${MAX} primeros: busca para encontrar el resto` : ''}.</p>
+      ${list.slice(0, MAX).map((m) => `<div class="mine-row" data-uid="${esc(String(m.uid))}">
+        <div class="mine-name">${monLabel(m)} ${typesOf(m.id)}</div>
+        <label>Nv.<input class="mine-lv" type="number" min="1" max="${L}" value="${m.level || 1}" inputmode="numeric"></label>
+        <label>Rango<select class="mine-rk">${Array.from({ length: R + 1 }, (_, r) => `<option value="${r}" ${r === (m.rank || 0) ? 'selected' : ''}>${r}</option>`).join('')}</select></label>
+        <button type="button" class="mine-del" title="Quitar de la colección">Quitar</button>
+      </div>`).join('')}`;
+  };
+  const saveMon = (uid, change) => {
+    const m = SAVE.mons.find((x) => String(x.uid) === uid);
+    if (!m) return;
+    change(m);
+    applyEdits();
+  };
+  $('#mine-list').addEventListener('change', (e) => {
+    const row = e.target.closest('.mine-row');
+    if (!row) return;
+    const uid = row.dataset.uid;
+    if (e.target.classList.contains('mine-rk')) {
+      const r = +e.target.value;
+      saveMon(uid, (m) => { if (r) m.rank = r; else delete m.rank; });
+      msg(`Rango cambiado: ${spName(SAVE.mons.find((x) => String(x.uid) === uid)?.id)} a rango ${r}.`);
+    } else if (e.target.classList.contains('mine-lv')) {
+      const lv = Math.min(L, Math.max(1, Math.round(+e.target.value || 1)));
+      e.target.value = lv;
+      saveMon(uid, (m) => { m.level = lv; });
+      msg(`Nivel cambiado: ${spName(SAVE.mons.find((x) => String(x.uid) === uid)?.id)} a nivel ${lv}.`);
+    }
+  });
+  $('#mine-list').addEventListener('click', (e) => {
+    if (!e.target.classList.contains('mine-del')) return;
+    const uid = e.target.closest('.mine-row').dataset.uid;
+    const m = SAVE.mons.find((x) => String(x.uid) === uid);
+    if (!m || !confirm(`¿Quitar ${spName(m.id)}${m.shiny ? ' ★' : ''} (nivel ${m.level}) de tu colección?`)) return;
+    SAVE.mons = SAVE.mons.filter((x) => x !== m);
+    SAVE.team = (SAVE.team || []).filter((u) => String(u) !== uid);
+    applyEdits();
+    drawList();
+    msg(`${spName(m.id)} quitado de tu colección.`);
+  });
+  $('#mine-q').addEventListener('input', (e) => { MINE_Q = e.target.value; drawList(); });
+  $('#mine-add').addEventListener('submit', (e) => {
+    e.preventDefault();
+    const id = byName.get(norm($('#mine-sp').value.trim()));
+    if (!id) { msg('No encuentro esa especie: elígela de la lista de sugerencias.'); return; }
+    const level = Math.min(L, Math.max(1, Math.round(+$('#mine-lv').value || L)));
+    const rank = +$('#mine-rk').value;
+    const shiny = $('#mine-sh').checked;
+    // Igual que crea el juego un Pokémon capturado (makeMon), con un uid propio del Coach.
+    const mon = { uid: `coach-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`, id, level, xp: 0, caughtAt: Date.now(), shiny, ...(rank ? { rank } : {}) };
+    SAVE.mons.push(mon);
+    SAVE.dex ||= {};
+    const d = SAVE.dex[id] ||= { caught: 0, firstAt: Date.now() };
+    d.caught = (d.caught || 0) + 1;
+    if (shiny) d.shiny = d.shiny || 1;
+    (SAVE.seen ||= {})[id] = true;
+    if (shiny) (SAVE.seenShiny ||= {})[id] = true;
+    applyEdits();
+    MINE_Q = spName(id);
+    $('#mine-q').value = MINE_Q;
+    drawList();
+    $('#mine-sp').value = '';
+    $('#mine-sh').checked = false;
+    msg(`Añadido: ${spName(id)}${shiny ? ' ★' : ''}, nivel ${level}${rank ? `, rango ${rank}` : ''}.`);
+  });
+  drawList();
 }
 
 // --- Simulador ---

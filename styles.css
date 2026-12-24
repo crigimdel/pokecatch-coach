@@ -263,3 +263,14 @@ table.advice small { font-size: 11.5px; }
 .e5-pct.e5-bad b { color: var(--accent); }
 .e5-team { font-size: 13px; overflow-wrap: anywhere; }
 .e5-open { align-self: flex-start; min-height: 30px; padding: 2px 10px; font-size: 12.5px; }
+
+/* Mi colección */
+.mine-add { display: flex; flex-wrap: wrap; gap: 10px; align-items: flex-end; }
+.mine-add label, .mine-row label { display: flex; flex-direction: column; gap: 4px; font-size: 12.5px; color: var(--muted); }
+.mine-add .grow, .controls .grow { flex: 1 1 220px; }
+.mine-add input[type=number], .mine-row input[type=number] { width: 72px; }
+.mine-add label.check { flex-direction: row; align-items: center; gap: 6px; min-height: 36px; color: var(--ink); }
+.mine-row { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 10px; padding: 10px 0; border-bottom: 1px solid var(--line); }
+.mine-row:last-child { border-bottom: 0; }
+.mine-name { flex: 1 1 100%; display: flex; flex-wrap: wrap; align-items: center; gap: 6px; font-weight: 600; }
+.mine-del { min-height: 32px; padding: 2px 10px; font-size: 12.5px; margin-left: auto; }
