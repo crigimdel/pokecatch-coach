@@ -42,6 +42,7 @@
   let SNAP = null;
   let cancelled = new Set();
   let nostartInfo = '';
+  let shutInfo = '';
   const send = (msg) => parentWin && parentWin.postMessage(msg, '*');
 
   // Ceder el hilo sin depender de setTimeout (los iframes ocultos pueden tener temporizadores frenados).
@@ -94,7 +95,18 @@
         for (let i = 0; i < 20000; i++) {
           const evs = A.step() || [];
           // Si el juego cierra la zona (no abierta, fuera de plazo...) el combate no cuenta, aunque lo dé por ganado.
-          if (evs.some((e) => SHUT.has(e.type))) return 'shut';
+          if (evs.some((e) => SHUT.has(e.type))) {
+            // Detalles para saber qué ha cerrado la zona (se muestran en el aviso).
+            const ze = L.get(q.zone), adv = G.S?.adv || {};
+            let info = `${evs.map((e) => e.type).join('+')}, zona ${q.zone}, nivel ${q.tier || 0}, paso ${i}`;
+            try {
+              info += `, cerrada ${shut(q.zone)}, terminada ${L.over(q.zone)}, estado ${state(ze)}, mega ${!!ze?.mega}`
+                + `, evento ${adv.event ? adv.event.id + (adv.event.raid ? ' raid' : '') : 'no'}, zona activa ${adv.zone ? adv.zone.id : 'no'}`
+                + `, cambios ${L === a.LegendZones && a.LegendZones.shut !== shut}`;
+            } catch (e) { info += ', ' + e.message; }
+            shutInfo = info;
+            return 'shut';
+          }
           for (const e of evs) if (END.has(e.type)) return e.type;
         }
         return 'timeout';
@@ -118,7 +130,7 @@
         try { res = fight(q); } catch (err) { return send({ type: 'done', id: q.id, wins, done, error: 'Error del motor: ' + err.message }); }
         finally { Math.random = nativeRandom; }
         if (res === 'nostart') return send({ type: 'done', id: q.id, wins, done, error: `El juego no ha querido empezar este combate (${nostartInfo}).` });
-        if (res === 'shut') return send({ type: 'done', id: q.id, wins, done, error: 'El juego ha cerrado esta zona a mitad de combate, así que no puedo simularla.' });
+        if (res === 'shut') return send({ type: 'done', id: q.id, wins, done, error: `El juego ha cerrado esta zona a mitad de combate, así que no puedo simularla (${shutInfo}).` });
         if (res === 'timeout') return send({ type: 'done', id: q.id, wins, done, error: 'El combate no terminaba.' });
         done++;
         if (WIN.has(res)) wins++;
