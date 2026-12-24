@@ -51,6 +51,25 @@
   ch.port1.onmessage = () => { const f = queue.shift(); f && f(); };
   const yieldNow = () => new Promise((r) => { queue.push(r); ch.port2.postMessage(0); });
 
+  // Zonas que solo abren de noche, de día, con luna llena o nueva, o la semana de su mega-raid: el juego lo
+  // mira con su reloj (Game.now) en sitios que el simulador no puede retocar. Si la zona está cerrada ahora,
+  // se busca el primer momento en que esté abierta y se juega con el reloj del juego puesto en ese momento.
+  const openAt = new Map();
+  function openClock(G, shut, id) {
+    if (!shut(id)) return null;
+    if (openAt.has(id)) return openAt.get(id);
+    const base = G.time();
+    let found = null;
+    try {
+      for (let h = 1; h <= 24 * 120 && found == null; h++) {
+        G.setClock(base + h * 3600e3);
+        if (!shut(id)) found = base + h * 3600e3;
+      }
+    } finally { G.setClock(null); }
+    openAt.set(id, found);
+    return found;
+  }
+
   function fight(q) {
     const a = window.__PC, A = a.Adventure, G = a.Game;
     const st = JSON.parse(SNAP);
@@ -79,6 +98,8 @@
     if (q.tier === 6) L.chromaStage = (id) => (id === q.zone ? 2 : stage(id));
     try {
       return G.sandbox(st, () => {
+        const clock = typeof G.setClock === 'function' ? openClock(G, shut, q.zone) : null;
+        if (clock != null) G.setClock(clock);
         if (!A.startZone(q.zone, q.tier || undefined)) {
           // Segundo intento con todas las comprobaciones de zona abiertas.
           L.chromaStage = (id) => (id === q.zone ? 2 : stage(id));
@@ -113,6 +134,7 @@
       });
     } finally {
       Object.assign(L, { chromaStage: stage, eliteCan: can, state, shut, eliteOpen: open });
+      if (typeof G.setClock === 'function') G.setClock(null);
     }
   }
 

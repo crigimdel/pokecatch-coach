@@ -1,5 +1,5 @@
-import { createEngine, monsFromSave } from './engine.js?v=20261224b';
-import { createRealSim } from './realsim.js?v=20261224b';
+import { createEngine, monsFromSave } from './engine.js?v=20261224c';
+import { createRealSim } from './realsim.js?v=20261224c';
 
 const GAME_ORIGIN = 'https://pokecatch-online.app';
 const SAVE_KEY = 'pokecatch-coach-save';
@@ -836,41 +836,44 @@ function viewElite5(panel) {
   const cap = zoneRules(E5_TIER).legendCap;
   panel.insertAdjacentHTML('beforeend', `<div class="card">
     <h3>Élite V contra todos los legendarios</h3>
-    <p class="note">Para cada legendario, errante y mega legendaria, el Coach prueba varios equipos de tu colección con combates reales del motor del juego en Élite V y se queda con el que más gana. Como mucho ${cap} legendario y una mega por equipo, como en el juego. Se juegan como mucho 80 combates por legendario para que vaya rápido: pulsa «Ver» para el análisis completo (más combates, mejor equipo a rango ${RANK_MAX()} y a quién subir).</p>
+    <p class="note">Para cada legendario, errante y mega legendaria, el Coach prueba varios equipos de tu colección con combates reales del motor del juego en Élite V y se queda con el que más gana. Como mucho ${cap} legendario y una mega por equipo, como en el juego. Se juegan como mucho 80 combates por legendario para que vaya rápido: pulsa «Ver análisis completo» para más combates, el mejor equipo a rango ${RANK_MAX()} y a quién subir.</p>
     <div id="e5-summary"></div>
   </div>
-  <div class="card"><div class="table-wrap"><table>
-    <thead><tr><th>Legendario</th><th>Tu mejor equipo</th><th class="num">Victorias</th></tr></thead>
-    <tbody id="e5-rows">${zones.map((z) => `<tr data-z="${z.id}"><td><b>${esc(spName(z.id))}</b><div class="muted">${esc(regionName(z.region))}${KIND_TAG[z.kind] ? ` · ${KIND_TAG[z.kind]}` : ''}</div><button type="button" class="e5-open">Ver</button></td>
-      <td class="e5-team muted">—</td><td class="num e5-pct muted">pendiente</td></tr>`).join('')}</tbody>
-  </table></div></div>`);
+  <div class="card e5-list" id="e5-rows">${zones.map((z) => `<div class="e5-row" data-z="${z.id}">
+    <div class="e5-head"><div><b>${esc(spName(z.id))}</b> <span class="muted">${esc(regionName(z.region))}${KIND_TAG[z.kind] ? ` · ${KIND_TAG[z.kind]}` : ''}</span></div>
+      <div class="e5-pct muted">pendiente</div></div>
+    <div class="e5-team muted"></div>
+    <button type="button" class="e5-open">Ver análisis completo</button>
+  </div>`).join('')}</div>`);
   panel.querySelectorAll('.e5-open').forEach((b) => b.addEventListener('click', () => {
-    panel.dataset.zone = b.closest('tr').dataset.z;
+    panel.dataset.zone = b.closest('.e5-row').dataset.z;
     panel.dataset.tier = E5_TIER;
     currentTab = 'zones';
     renderTabs();
     render();
   }));
   const token = renderToken;
-  const rowOf = (z) => panel.querySelector(`#e5-rows tr[data-z="${z.id}"]`);
+  const rowOf = (z) => panel.querySelector(`#e5-rows .e5-row[data-z="${z.id}"]`);
   const pctCls = (p) => (p >= 0.7 ? 'good' : p >= 0.4 ? 'mid' : 'bad');
+  const setPct = (row, html, cls = '') => { const c = row.querySelector('.e5-pct'); c.className = `e5-pct ${cls}`; c.innerHTML = html; };
   const showRow = (z) => {
-    const tr = rowOf(z);
-    if (!tr) return;
+    const row = rowOf(z);
+    if (!row) return;
     const res = ZONE_RESULTS.get(keyOf(z));
     const err = E5_ERRORS.get(legKey() + z.id);
+    const team = row.querySelector('.e5-team');
     if (res) {
       const p = res.best.wins / res.best.done;
       // Si ningún equipo gana, cuentan todos los combates jugados (con todos los equipos probados).
       const n = res.best.wins ? res.best.done : res.cands.reduce((a, c) => a + c.done, 0);
       const margin = Math.round(100 * 1.96 * Math.sqrt(Math.max(p * (1 - p), 0.25 / n) / n));
-      tr.querySelector('.e5-team').innerHTML = teamNames(res.best.uids);
-      tr.querySelector('.e5-team').classList.remove('muted');
-      tr.querySelector('.e5-pct').outerHTML = `<td class="num e5-pct e5-${pctCls(p)}"><b>${Math.round(100 * p)} %</b><div class="muted">${res.best.wins
-        ? `±${margin}<br>${fmt(res.best.wins)}/${fmt(res.best.done)}`
-        : `ninguno gana<br>${fmt(n)} combates`}</div></td>`;
+      setPct(row, `<b>${Math.round(100 * p)} %</b><small>${res.best.wins ? `±${margin} · ${fmt(res.best.wins)}/${fmt(res.best.done)}` : `ninguno gana · ${fmt(n)} combates`}</small>`, `e5-${pctCls(p)}`);
+      team.innerHTML = teamNames(res.best.uids);
+      team.classList.remove('muted');
     } else if (err) {
-      tr.querySelector('.e5-pct').outerHTML = `<td class="num e5-pct warn" title="${esc(err)}">no se ha podido simular</td>`;
+      setPct(row, 'no se ha podido simular', 'warn');
+      team.innerHTML = `<span class="warn">${esc(err)}</span>`;
+      team.classList.remove('muted');
     }
   };
   const summary = () => {
@@ -882,7 +885,7 @@ function viewElite5(panel) {
     const n = (f) => ps.filter(f).length;
     box.innerHTML = `${ps.length ? `<p>De ${fmt(ps.length)} legendarios simulados: ganas casi siempre (90 % o más) a <b>${n((p) => p >= 0.9)}</b>, más de la mitad de las veces a <b>${n((p) => p >= 0.5)}</b>, y a <b>${n((p) => p === 0)}</b> no les ganas nunca. Media: <b>${Math.round(100 * ps.reduce((a, b) => a + b, 0) / ps.length)} %</b>.</p>` : ''}
       ${left ? progressHtml(zones.length - left, zones.length, 'Simulando legendarios…') : ''}
-      ${errs ? `<p class="warn">${errs} no se han podido simular (pasa el dedo o el ratón por encima para ver por qué).</p>` : ''}`;
+      ${errs ? `<p class="warn">${errs} no se han podido simular: el motivo está debajo de cada uno.</p>` : ''}`;
   };
   zones.forEach(showRow);
   summary();
@@ -897,12 +900,12 @@ function viewElite5(panel) {
     for (const z of zones) {
       if (token !== renderToken) return;
       if (ZONE_RESULTS.has(keyOf(z)) || E5_ERRORS.has(legKey() + z.id)) continue;
-      const tr = rowOf(z);
-      tr?.querySelector('.e5-pct')?.replaceChildren('simulando…');
+      const row = rowOf(z);
+      if (row) setPct(row, 'simulando…', 'muted');
       try {
         await optimizeZone(z, E5_TIER, 0, (d, t) => {
-          const cell = token === renderToken && rowOf(z)?.querySelector('.e5-pct');
-          if (cell) cell.textContent = `simulando… ${Math.round(100 * d / Math.max(t, 1))} %`;
+          const r = token === renderToken && rowOf(z);
+          if (r) setPct(r, `simulando… ${Math.round(100 * d / Math.max(t, 1))} %`, 'muted');
         }, token, E5_OPTS);
       } catch (err) {
         if (err instanceof Cancelled || token !== renderToken) return;
