@@ -16,7 +16,8 @@ const PATCHES = [
   { name: 'namespace', re: /([A-Za-z_$][\w$]*)\.TYPE_CHART=/, to: 'window.__PC=$1,$1.TYPE_CHART=' },
   {
     name: 'zone-lock',
-    re: /([\w$]+)\?!([\w$]+)\.eliteOpen\(([\w$]+)\)\|\|!\2\.eliteCan\(([\w$]+),\1\):([\w$]+)!=="open"&&\5!=="sealed"\)return!1/,
+    // (desde la v0.6.31x, también «&&!eliteReplay(...)»: repetir una Élite ya ganada)
+    re: /([\w$]+)\?!([\w$]+)\.eliteOpen\(([\w$]+)\)\|\|!\2\.eliteCan\(([\w$]+),\1\)(?:&&!\2\.eliteReplay\(\4,\1\))?:([\w$]+)!=="open"&&\5!=="sealed"\)return!1/,
     to: '$1?!1:!1)return!1',
   },
   { name: 'zone-riddle', re: /\}:([\w$]+)==="sealed"\?\{id:([\w$]+),riddle/, to: '}:!1?{id:$2,riddle' },

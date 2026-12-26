@@ -1,5 +1,5 @@
-import { createEngine, monsFromSave } from './engine.js?v=20261224d';
-import { createRealSim } from './realsim.js?v=20261224d';
+import { createEngine, monsFromSave } from './engine.js?v=20261226a';
+import { createRealSim } from './realsim.js?v=20261226a';
 
 const GAME_ORIGIN = 'https://pokecatch-online.app';
 const SAVE_KEY = 'pokecatch-coach-save';
@@ -735,7 +735,8 @@ function bindZonePicker(root, onZone) {
   }));
   root.querySelectorAll('.zone-picker [data-zone]').forEach((b) => b.addEventListener('click', () => onZone(+b.dataset.zone)));
 }
-const tierOptions = (tier, z) => `<option value="0">Zona legendaria</option>${[1, 2, 3, 4, 5, ...(z?.kind === 'mega' ? [CAPTURE, SHINY] : [])].map((t) => `<option value="${t}" ${t === tier ? 'selected' : ''}>${tierName(t)}</option>`).join('')}`;
+// Captura shiny (nivel 6): la tienen todos los legendarios, después de la Élite V. Captura (7): solo las megas.
+const tierOptions = (tier, z) => `<option value="0">Zona legendaria</option>${[1, 2, 3, 4, 5, ...(z?.kind === 'mega' ? [CAPTURE] : []), SHINY].map((t) => `<option value="${t}" ${t === tier ? 'selected' : ''}>${tierName(t)}</option>`).join('')}`;
 const monByUid = (uid) => MONS.find((m) => m.uid === uid);
 const teamNames = (uids) => uids.map((u) => { const m = monByUid(u); return m ? monLabel(m) : '?'; }).join(', ');
 const RANK_MAX = () => GAME.config.RANK_MAX ?? 5;
@@ -829,28 +830,33 @@ function viewZones(panel) {
   const zid = panel.dataset.zone ? +panel.dataset.zone : (+Object.keys(SAVE.elite || {})[0] || zones[0].id);
   const zsel = zones.find((x) => x.id === zid) || zones[0];
   let tier = panel.dataset.tier ? +panel.dataset.tier : 0;
-  if (isCapture(tier) && zsel.kind !== 'mega') tier = 0;
+  if (tier === CAPTURE && zsel.kind !== 'mega') tier = 0;
   panel.insertAdjacentHTML('beforeend', `${zonePicker(zid)}<div class="controls">
     <label>Dificultad<select id="tier">${tierOptions(tier, zsel)}</select></label>
   </div>`);
   bindZonePicker(panel, (id) => { panel.dataset.zone = id; render(); });
   $('#tier').addEventListener('change', (e) => { panel.dataset.tier = e.target.value; render(); });
-  zoneSection(panel, zsel, tier);
+  const catchPct = fmt(100 * (GAME.config.ELITE?.CHROMA?.CATCH ?? 0.01));
+  zoneSection(panel, zsel, tier, { note: tier === SHINY && zsel.kind !== 'mega'
+    ? `Captura shiny: en el juego se abre cuando ganas la Élite V. Es como la Élite V, con sus propios ajustes para cada legendario, y cada victoria te da un ${catchPct} % de capturarlo shiny.` : '' });
 }
 
 // Todas las Élite V: tu mejor equipo y su probabilidad de victoria contra cada legendario en Élite V,
 // con combates reales. Para que quepan todos en un par de minutos, cada uno se juega con menos combates
 // que en «Legendarios y Élite» (el margen de error es mayor); desde cada fila se abre el análisis completo.
-const E5_TIER = 5;
+let E5_TIER = 5; // 5: Élite V; 6: captura shiny
 const E5_OPTS = { screen: 8, final: 80, tag: 'e5:', maxCands: 5, zeroExtra: 0 };
-const E5_ERRORS = new Map(); // `${legKey()}${zona}` -> mensaje
+const E5_ERRORS = new Map(); // `${legKey()}${nivel}:${zona}` -> mensaje
 function viewElite5(panel) {
   const zones = sortedZones();
   const keyOf = (z) => `${E5_OPTS.tag}${legKey()}${z.id}:${E5_TIER}:0`;
   const cap = zoneRules(E5_TIER).legendCap;
   panel.insertAdjacentHTML('beforeend', `<div class="card">
-    <h3>Élite V contra todos los legendarios</h3>
-    <p class="note">Para cada legendario, errante y mega legendaria, el Coach prueba varios equipos de tu colección con combates reales del motor del juego en Élite V y se queda con el que más gana. Como mucho ${cap} legendario y una mega por equipo, como en el juego. Se juegan como mucho 80 combates por legendario para que vaya rápido: pulsa «Ver análisis completo» para más combates, el mejor equipo a rango ${RANK_MAX()} y a quién subir.</p>
+    <div class="controls"><label>Combate<select id="e5-tier">
+      <option value="5" ${E5_TIER === 5 ? 'selected' : ''}>Élite V</option>
+      <option value="6" ${E5_TIER === SHINY ? 'selected' : ''}>Captura shiny (después de la Élite V)</option></select></label></div>
+    <h3>${E5_TIER === SHINY ? 'Captura shiny' : 'Élite V'} contra todos los legendarios</h3>
+    <p class="note">Para cada legendario, errante y mega legendaria, el Coach prueba varios equipos de tu colección con combates reales del motor del juego en ${E5_TIER === SHINY ? 'su captura shiny (la que se abre al ganar la Élite V)' : 'Élite V'} y se queda con el que más gana.${E5_TIER === SHINY ? ` Cada victoria tiene un ${fmt(100 * (GAME.config.ELITE?.CHROMA?.CATCH ?? 0.01))} % de captura, así que también te dice cuántos combates harían falta de media.` : ''} Como mucho ${cap} legendario y una mega por equipo, como en el juego. Se juegan como mucho 80 combates por legendario para que vaya rápido: pulsa «Ver análisis completo» para más combates, el mejor equipo a rango ${RANK_MAX()} y a quién subir.</p>
     <div id="e5-summary"></div>
   </div>
   <div class="card e5-list" id="e5-rows">${zones.map((z) => `<div class="e5-row" data-z="${z.id}">
@@ -859,6 +865,7 @@ function viewElite5(panel) {
     <div class="e5-team muted"></div>
     <button type="button" class="e5-open">Ver análisis completo</button>
   </div>`).join('')}</div>`);
+  panel.querySelector('#e5-tier').addEventListener('change', (e) => { E5_TIER = +e.target.value; render(); });
   panel.querySelectorAll('.e5-open').forEach((b) => b.addEventListener('click', () => {
     panel.dataset.zone = b.closest('.e5-row').dataset.z;
     panel.dataset.tier = E5_TIER;
@@ -874,14 +881,16 @@ function viewElite5(panel) {
     const row = rowOf(z);
     if (!row) return;
     const res = ZONE_RESULTS.get(keyOf(z));
-    const err = E5_ERRORS.get(legKey() + z.id);
+    const err = E5_ERRORS.get(`${legKey()}${E5_TIER}:${z.id}`);
     const team = row.querySelector('.e5-team');
     if (res) {
       const p = res.best.wins / res.best.done;
       // Si ningún equipo gana, cuentan todos los combates jugados (con todos los equipos probados).
       const n = res.best.wins ? res.best.done : res.cands.reduce((a, c) => a + c.done, 0);
       const margin = Math.round(100 * 1.96 * Math.sqrt(Math.max(p * (1 - p), 0.25 / n) / n));
-      setPct(row, `<b>${Math.round(100 * p)} %</b><small>${res.best.wins ? `±${margin} · ${fmt(res.best.wins)}/${fmt(res.best.done)}` : `ninguno gana · ${fmt(n)} combates`}</small>`, `e5-${pctCls(p)}`);
+      const c = GAME.config.ELITE?.CHROMA?.CATCH ?? 0.01;
+      const tries = E5_TIER === SHINY && p > 0 ? `<small>~${fmt(Math.round(1 / (p * c)))} combates para capturarlo</small>` : '';
+      setPct(row, `<b>${Math.round(100 * p)} %</b><small>${res.best.wins ? `±${margin} · ${fmt(res.best.wins)}/${fmt(res.best.done)}` : `ninguno gana · ${fmt(n)} combates`}</small>${tries}`, `e5-${pctCls(p)}`);
       team.innerHTML = teamNames(res.best.uids);
       team.classList.remove('muted');
     } else if (err) {
@@ -894,7 +903,7 @@ function viewElite5(panel) {
     const box = panel.querySelector('#e5-summary');
     if (!box) return;
     const ps = zones.map((z) => ZONE_RESULTS.get(keyOf(z))).filter(Boolean).map((r) => r.best.wins / r.best.done);
-    const errs = zones.filter((z) => E5_ERRORS.has(legKey() + z.id)).length;
+    const errs = zones.filter((z) => E5_ERRORS.has(`${legKey()}${E5_TIER}:${z.id}`)).length;
     const left = zones.length - ps.length - errs;
     const n = (f) => ps.filter(f).length;
     box.innerHTML = `${ps.length ? `<p>De ${fmt(ps.length)} legendarios simulados: ganas casi siempre (90 % o más) a <b>${n((p) => p >= 0.9)}</b>, más de la mitad de las veces a <b>${n((p) => p >= 0.5)}</b>, y a <b>${n((p) => p === 0)}</b> no les ganas nunca. Media: <b>${Math.round(100 * ps.reduce((a, b) => a + b, 0) / ps.length)} %</b>.</p>` : ''}
@@ -913,7 +922,7 @@ function viewElite5(panel) {
     }
     for (const z of zones) {
       if (token !== renderToken) return;
-      if (ZONE_RESULTS.has(keyOf(z)) || E5_ERRORS.has(legKey() + z.id)) continue;
+      if (ZONE_RESULTS.has(keyOf(z)) || E5_ERRORS.has(`${legKey()}${E5_TIER}:${z.id}`)) continue;
       const row = rowOf(z);
       if (row) setPct(row, 'simulando…', 'muted');
       try {
@@ -923,7 +932,7 @@ function viewElite5(panel) {
         }, token, E5_OPTS);
       } catch (err) {
         if (err instanceof Cancelled || token !== renderToken) return;
-        E5_ERRORS.set(legKey() + z.id, err.message);
+        E5_ERRORS.set(`${legKey()}${E5_TIER}:${z.id}`, err.message);
       }
       showRow(z);
       summary();
@@ -964,8 +973,8 @@ function zoneSection(panel, z, tier, { note = '' } = {}) {
       if (isCapture(tier)) {
         const c = GAME.config.ELITE?.CHROMA?.CATCH ?? 0.01, p = best.wins / best.done;
         box.insertAdjacentHTML('beforeend', `<p class="note">${p > 0
-          ? `Ganas un ${fmt(100 * p)} % y cada victoria tiene un ${fmt(100 * c)} % de captura: de media, unos <b>${fmt(1 / (p * c))} combates</b> para ${tier === SHINY ? 'capturarla shiny' : 'capturarla'}.`
-          : `Con este equipo no ganas este combate, así que no podrías capturarla: mira abajo el mejor equipo a rango ${RANK_MAX()} y a quién subir.`}</p>`);
+          ? `Ganas un ${fmt(100 * p)} % y cada victoria tiene un ${fmt(100 * c)} % de captura: de media, unos <b>${fmt(1 / (p * c))} combates</b> para ${z.kind === 'mega' ? 'capturarla' : 'capturarlo'}${tier === SHINY ? ' shiny' : ''}.`
+          : `Con este equipo no ganas este combate, así que no podrías ${z.kind === 'mega' ? 'capturarla' : 'capturarlo'}: mira abajo el mejor equipo a rango ${RANK_MAX()} y a quién subir.`}</p>`);
       }
       box.insertAdjacentHTML('beforeend', `
         <div class="actions"><button class="primary" id="to-sim">Abrir en el simulador</button></div>
@@ -1010,7 +1019,7 @@ function zoneR5Box(box, z, tier, foe, token) {
     const nb = $('#zone-r5');
     if (isCapture(tier) && p > 0) {
       const c = GAME.config.ELITE?.CHROMA?.CATCH ?? 0.01;
-      nb.insertAdjacentHTML('beforeend', `<p class="note">A rango ${R}: de media, unos <b>${fmt(1 / (p * c))} combates</b> para ${tier === SHINY ? 'capturarla shiny' : 'capturarla'}.</p>`);
+      nb.insertAdjacentHTML('beforeend', `<p class="note">A rango ${R}: de media, unos <b>${fmt(1 / (p * c))} combates</b> para ${z.kind === 'mega' ? 'capturarla' : 'capturarlo'}${tier === SHINY ? ' shiny' : ''}.</p>`);
     }
     if (!res.best.wins) nb.insertAdjacentHTML('beforeend', `<p class="warn">Ni siquiera con todos a rango ${R} gana ninguno de los equipos probados.</p>`);
     nb.insertAdjacentHTML('beforeend', '<div class="actions"><button class="link" id="r5-sim">Abrir en el simulador</button></div>');
