@@ -64,7 +64,8 @@ export function createEngine(game, save = null) {
   }
 
   const rankOf = (m) => Math.min(C.RANK_MAX, Math.max(0, Math.floor(+m?.rank || 0)));
-  const statMult = (m) => (1 + shinyBonus(m)) * (m.statMult || 1) * C.RANK_STAT ** rankOf(m);
+  // m.rankEff: rango efectivo con decimales (en la Élite, lo que pasa de su nivel cuenta un 10 %).
+  const statMult = (m) => (1 + shinyBonus(m)) * (m.statMult || 1) * C.RANK_STAT ** (m.rankEff ?? rankOf(m));
 
   function statsOf(m) {
     const b = baseStats(m.id), L = m.level, k = statMult(m);
@@ -135,14 +136,22 @@ export function createEngine(game, save = null) {
 
   // Lo que pega un jefe (Adventure.Vs): golpe normal repartido + contraataque + ráfaga de rabia
   const LZ = C.LEGEND_ZONE;
+  // Ajuste global de bossFight frente a combates reales del juego (ver test/engine.test.js).
+  // spread: azar extra de cada combate (lo que el modelo no simula: estados, velocidad, críticos del jefe...).
+  const BOSS_CALIB = { hp: 1.1, power: 1, spread: 0.2 };
   const zoneOf = (id) => (game.zones || []).find((z) => z.id === id) || null;
-  function bossIncoming(boss, me) {
-    const z = zoneOf(boss.id) || {};
+  // Las tres partes por separado: golpe normal, contraataque al que le pega y ráfaga de rabia.
+  function bossParts(boss, me, zone = zoneOf(boss.id)) {
+    const z = zone || {};
     const burstImmune = z.burst && MV[z.burst] && rawEff(MV[z.burst].t, sp(me.id).t) === 0;
     const cm = z.id && !z.counter ? medianStab(boss, me) : counterMove(boss, me, z.counter);
     const burst = z.burst && !burstImmune ? z.burst : bestHit(boss, me).move;
     const hit = (k) => (k ? bestHit(boss, me, k).dmg : 0);
-    return bestHit(boss, me).dmg / C.TEAM_SIZE + LZ.COUNTER * hit(cm) + (C.TEAM_SIZE / LZ.RAGE) * LZ.BURST * hit(burst);
+    return { normal: bestHit(boss, me).dmg, counter: LZ.COUNTER * hit(cm), burst: LZ.BURST * hit(burst) };
+  }
+  function bossIncoming(boss, me) {
+    const b = bossParts(boss, me);
+    return b.normal / C.TEAM_SIZE + b.counter + (C.TEAM_SIZE / LZ.RAGE) * b.burst;
   }
 
   // Valor de un Pokémon propio contra un rival (Adventure.counterParts). Más alto = mejor.
@@ -395,6 +404,65 @@ export function createEngine(game, save = null) {
     const k = tier ? zone.elite?.[tier - 1] : { hp: zone.hp ?? LZ.HP, power: zone.power ?? LZ.POWER };
     return { id: zone.id, level: zone.level || 100, boss: true, elite: tier || 0, power: k?.power ?? 1, hpPower: k?.hp ?? 1 };
   }
+  // --- Combate contra un legendario (zona, Élite I–V, captura shiny, captura de mega) ---------
+  // Simulación propia del Coach, golpe a golpe, con el mismo reparto que el juego usa para elegir su
+  // equipo automático (Adventure.Vs): cada golpe tuyo recibe el contraataque del jefe; cada TEAM_SIZE
+  // golpes, el jefe da un golpe normal a uno al azar; cada RAGE golpes, su ráfaga os da a todos.
+  // Vida y fuerza del jefe como el juego: maxHp · (1 + ENEMY_HP_PER_ALLY·(TEAM_SIZE−1)) · hp de la
+  // zona o Élite; su daño, · power. En la Élite, el rango que pasa del nivel cuenta un ELITE.OVER.
+  // Es una estimación: no tiene en cuenta estados, velocidad ni otras mecánicas del combate real.
+  // tier: 0 zona, 1–5 Élite, 6 captura shiny (Élite V con sus ajustes), 7 captura de mega (Élite I).
+  function zoneKnobs(zone, tier) {
+    if (tier === 6) return zone.chroma || zone.elite?.[4] || { hp: C.ELITE.BASE.hp, power: C.ELITE.BASE.power };
+    const t = tier === 7 ? 1 : tier;
+    if (t) return zone.elite?.[t - 1] || { hp: C.ELITE.BASE.hp, power: C.ELITE.BASE.power };
+    if (zone.kind === 'roam') return { hp: LZ.ROAM_HP ?? LZ.HP, power: LZ.ROAM_POWER ?? LZ.POWER };
+    return { hp: zone.hp ?? LZ.HP, power: zone.power ?? LZ.POWER };
+  }
+  function bossFight(team, zone, tier = 0, { runs = 300, seed = 1, calib = BOSS_CALIB } = {}) {
+    if (!team.length) return { wins: 0, done: runs };
+    const t = tier === 6 ? 5 : tier === 7 ? 1 : tier;
+    const kn = zoneKnobs(zone, tier);
+    // En la Élite el jefe lleva rango = nivel; en la captura shiny, además, el bonus shiny de estadísticas.
+    const boss = { id: zone.id, level: t ? C.MAX_LEVEL : zone.level || 100, rankEff: t || 0, statMult: tier === 6 ? 1 + (C.ELITE.CHROMA?.STAT ?? 0.15) : 1 };
+    const mine = team.map((m) => {
+      const r = rankOf(m);
+      return { ...m, level: Math.min(m.level, boss.level), rankEff: t && r > t ? t + (r - t) * (C.ELITE.OVER ?? 0.1) : r };
+    });
+    // Zona normal (no errante): el jefe se refuerza con el nivel y el rango medio de tu equipo (aura).
+    const aura = !t && zone.kind !== 'roam' && LZ.AURA
+      ? (team.reduce((a, m) => a + (m.shiny ? 1 : Math.max(1, Math.min(m.level, C.MAX_LEVEL) / C.MAX_LEVEL * C.RANK_STAT ** rankOf(m))), 0) / team.length) ** LZ.AURA : 1;
+    const bossHp = maxHp(boss) * (1 + (C.ENEMY_HP_PER_ALLY || 0) * (C.TEAM_SIZE - 1)) * (kn.hp ?? 1) * aura * calib.hp;
+    const pw = (kn.power ?? 1) * aura ** 2 * calib.power;
+    const hpMax = mine.map(maxHp);
+    const out = mine.map((m) => bestHit(m, boss).dmg);
+    const parts = mine.map((m) => bossParts(boss, m, zone));
+    const rand = rng(seed);
+    const roll = () => (0.85 + 0.15 * rand()) * (rand() < 1 / 16 ? 1.5 : 1);
+    let wins = 0;
+    for (let r = 0; r < runs; r++) {
+      const hp = [...hpMax];
+      let alive = mine.map((_, i) => i);
+      // Factor de suerte del combate (log-normal), aplicado a la vida del jefe.
+      const luck = calib.spread ? Math.exp(calib.spread * Math.sqrt(-2 * Math.log(1 - rand())) * Math.cos(2 * Math.PI * rand())) : 1;
+      let bh = bossHp * luck, n = 0, turn = 0;
+      while (alive.length && bh > 0 && n < 5000) {
+        const i = alive[turn % alive.length];
+        bh -= out[i] * roll();
+        if (bh <= 0) break;
+        hp[i] -= parts[i].counter * pw * roll();
+        n++;
+        if (n % C.TEAM_SIZE === 0) { const j = alive[Math.floor(rand() * alive.length)]; hp[j] -= parts[j].normal * pw * roll(); }
+        if (n % LZ.RAGE === 0) for (const j of alive) hp[j] -= parts[j].burst * pw * roll();
+        const before = alive.length;
+        alive = alive.filter((j) => hp[j] > 0);
+        turn = alive.length < before ? turn : turn + 1;
+      }
+      if (bh <= 0) wins++;
+    }
+    return { wins, done: runs };
+  }
+
   function towerLevel(floor) {
     const T = C.TOWER;
     return Math.min(T.LEVEL_MAX, Math.floor(T.LEVEL_START + (floor - 1) * T.LEVEL_STEP));
@@ -407,7 +475,7 @@ export function createEngine(game, save = null) {
 
   return {
     statsOf, maxHp, effectiveness, bestHit, counter, teamVs, teamVsMany, fits, winChance, wbPower, worldBossTeam,
-    blocBoss, blocSteps, blocTeam, blocRower, rankUpAdvice, raidFoe, zoneFoe, towerLevel, towerPool, isLegend, shinyBonus, species: sp,
+    blocBoss, blocSteps, blocTeam, blocRower, rankUpAdvice, raidFoe, zoneFoe, bossFight, zoneKnobs, towerLevel, towerPool, isLegend, shinyBonus, species: sp,
   };
 }
 

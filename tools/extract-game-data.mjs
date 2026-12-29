@@ -79,8 +79,11 @@ try {
     const seen = new Set();
     const zones = [...list(L.ZONES), ...list(L.ROAM_ZONES), ...list(L.MEGA_ZONES)].filter((z) => !seen.has(z.id) && seen.add(z.id)).map((z) => {
       const elite = [1, 2, 3, 4, 5].map((t) => { try { return L.eliteKnobs(z.id, z.id, t); } catch { return null; } });
+      // Captura shiny (después de la Élite V): los ajustes de la Élite V con los propios de cada legendario.
+      let chroma = null;
+      try { chroma = L.eliteKnobs(z.id, z.id, 5, true); } catch { /* sin captura shiny */ }
       const kind = z.mega ? 'mega' : z.roam ? 'roam' : 'zone';
-      return { id: z.id, kind, base: z.base ?? null, region: z.region, zone: z.zone, level: z.level || 100, hp: z.hp ?? null, power: z.power ?? null, burst: z.burst || null, counter: z.counter || null, elite };
+      return { id: z.id, kind, base: z.base ?? null, region: z.region, zone: z.zone, level: z.level || 100, hp: z.hp ?? null, power: z.power ?? null, burst: z.burst || null, counter: z.counter || null, elite, chroma };
     });
 
     const pick = (o, keys) => Object.fromEntries(keys.filter((k) => k in o).map((k) => [k, clone(o[k])]));

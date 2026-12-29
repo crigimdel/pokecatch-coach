@@ -1,5 +1,4 @@
-import { createEngine, monsFromSave } from './engine.js?v=20261226a';
-import { createRealSim } from './realsim.js?v=20261226a';
+import { createEngine, monsFromSave } from './engine.js?v=20261229a';
 
 const GAME_ORIGIN = 'https://pokecatch-online.app';
 const SAVE_KEY = 'pokecatch-coach-save';
@@ -180,7 +179,7 @@ function useSave(save, persist) {
   MONS = mons;
   E = createEngine(GAME, SAVE);
   SIM?.destroy();
-  SIM = createRealSim(JSON.stringify(save));
+  SIM = createEstimateSim();
   ZONE_RESULTS.clear();
   COMPARE.clear();
   SIMSTATE = null;
@@ -204,7 +203,7 @@ function applyEdits() {
   MONS = monsFromSave(SAVE).filter((m) => GAME.species[m.id]);
   E = createEngine(GAME, SAVE);
   SIM?.destroy();
-  SIM = createRealSim(JSON.stringify(SAVE));
+  SIM = createEstimateSim();
   ZONE_RESULTS.clear(); E5_ERRORS.clear(); COMPARE.clear(); SIMSTATE = null;
   try { localStorage.setItem(SAVE_KEY, JSON.stringify(SAVE)); } catch {}
   renderTrainer();
@@ -358,7 +357,7 @@ function winBox(p, caption, { real = false, n = 0 } = {}) {
   const pct = Math.round(100 * p);
   const cls = pct >= 70 ? 'good' : pct >= 40 ? 'mid' : 'bad';
   const margin = real && n ? Math.round(100 * 1.96 * Math.sqrt(Math.max(p * (1 - p), 0.25 / n) / n)) : 0;
-  const title = real ? 'Combates completos simulados con el motor del propio juego.' : 'Estimación rápida y aproximada: el modelo simplificado de duelos del juego (no tiene en cuenta todo lo del combate real).';
+  const title = real ? 'Combates simulados uno a uno con la simulación propia del Coach (una estimación: no tiene en cuenta estados, velocidad ni otras mecánicas del juego).' : 'Estimación rápida y aproximada: el modelo simplificado de duelos del juego (no tiene en cuenta todo lo del combate real).';
   return `<div class="win ${cls}${real ? ' real' : ''}" title="${title}">
     <div class="win-pct">${pct}<small>%</small></div><div class="win-txt"><b>${real ? 'Victorias' : 'Victorias, estimación'}</b><span>${caption}${margin ? ` · margen ±${margin}` : ''}</span></div></div>`;
 }
@@ -419,7 +418,7 @@ function rankAdviceCard(adv, { withP, limit = 6 } = {}) {
 // opts.size      tamaño del equipo
 // opts.suggested Pokémon del equipo sugerido (en orden)
 // opts.rules     reglas del equipo (legendCap...)
-// opts.real      true: combates reales (se elige cuántos); false: cálculo instantáneo
+// opts.real      true: combates simulados uno a uno (se elige cuántos); false: cálculo instantáneo
 // opts.evaluate  async (team = [{ mon, rank }], { runs, seed }) -> { p?, wins?, done?, v?, vLabel? }
 const COMPARE = new Map();
 function compareCard(panel, { key, size, suggested, rules = {}, real = false, evaluate, metric = 'Victorias' }) {
@@ -436,7 +435,7 @@ function compareCard(panel, { key, size, suggested, rules = {}, real = false, ev
     const problems = teamProblems(st.slots, rules);
     const r = st.result;
     box.innerHTML = `<h3>Comparar equipos</h3>
-      <p class="muted">Elige tu equipo (puedes cambiar el rango de cada uno) y lo ${real ? 'simulo con combates reales' : 'calculo'} frente al que te sugiero, en las mismas condiciones.</p>
+      <p class="muted">Elige tu equipo (puedes cambiar el rango de cada uno) y lo ${real ? 'simulo combate a combate' : 'calculo'} frente al que te sugiero, en las mismas condiciones.</p>
       <div class="controls"><label>Buscar entre<select class="c-show">${[['all', 'Todos mis Pokémon'], ['shiny', 'Solo los shiny ★'], ['normal', 'Solo los normales']].map(([k, t]) => `<option value="${k}" ${k === (st.show || 'all') ? 'selected' : ''}>${t}</option>`).join('')}</select></label></div>
       <div class="table-wrap"><table class="sim-team compare-team">
         <thead><tr><th>#</th><th>Sugerido</th><th>Tu equipo</th><th>Rango</th><th></th></tr></thead>
@@ -475,13 +474,13 @@ function compareCard(panel, { key, size, suggested, rules = {}, real = false, ev
     box.querySelector('.c-go').addEventListener('click', async (e) => {
       e.target.disabled = true;
       const out = box.querySelector('.c-result');
-      out.innerHTML = real ? progressHtml(0, 2 * st.runs, 'Simulando combates reales…') : '';
+      out.innerHTML = real ? progressHtml(0, 2 * st.runs, 'Simulando combates…') : '';
       const seed = 1 + (key.length * 7919 + st.runs) % 9973;
       const mine = st.slots.map((sl) => ({ mon: monByUid(sl.uid), rank: rankOfSlot(sl) }));
       const theirs = sugg.map((m) => ({ mon: m, rank: m.rank || 0 }));
       try {
         let doneA = 0;
-        const prog = (base) => (d) => { const bar = token === renderToken && out.querySelector('.progress'); if (bar) bar.outerHTML = progressHtml(base + d, 2 * st.runs, 'Simulando combates reales…'); };
+        const prog = (base) => (d) => { const bar = token === renderToken && out.querySelector('.progress'); if (bar) bar.outerHTML = progressHtml(base + d, 2 * st.runs, 'Simulando combates…'); };
         const a = await evaluate(theirs, { runs: st.runs, seed, onProgress: prog(0), token });
         doneA = st.runs;
         const b = await evaluate(mine, { runs: st.runs, seed, onProgress: prog(doneA), token });
@@ -512,14 +511,14 @@ function compareCard(panel, { key, size, suggested, rules = {}, real = false, ev
       <tr><td>Sugerido</td><td>${cell(a)}</td>${a.v != null && a.p != null ? `<td class="num">${fmt(a.v)}</td>` : ''}</tr>
       <tr><td>Tu equipo</td><td>${cell(b)}</td>${b.v != null && b.p != null ? `<td class="num">${fmt(b.v)}</td>` : ''}</tr>
       </tbody></table></div><p><b>${verdict}.</b></p>
-      <p class="note">${isReal ? 'Los dos equipos juegan los mismos combates (misma secuencia de azar) con el motor del propio juego.' : 'Cálculo rápido con las fórmulas del juego: sirve para comparar, pero es más optimista que un combate real.'}</p>`;
+      <p class="note">${isReal ? 'Los dos equipos juegan los mismos combates (misma secuencia de azar) con la simulación propia del Coach.' : 'Cálculo rápido con las fórmulas del juego: sirve para comparar, pero es más optimista que un combate real.'}</p>`;
   };
   paint();
 }
 
 // Evaluadores para compareCard
 const withRanks = (team) => team.map(({ mon, rank }) => ({ ...mon, rank }));
-// Combates reales contra una zona (legendario, Élite, captura).
+// Combates simulados contra una zona (legendario, Élite, captura).
 const realZoneEval = (z, tier) => async (team, { runs, seed, onProgress, token }) => {
   await SIM.ready();
   for (;;) {
@@ -577,7 +576,7 @@ function viewMega(panel) {
     const name = esc(spName(mz.id));
     panel.insertAdjacentHTML('beforeend', `<div class="controls"><label>Modo<select id="mtier">
       ${[CAPTURE, SHINY, 1, 2, 3, 4, 5].map((t) => `<option value="${t}" ${t === mtier ? 'selected' : ''}>${t === CAPTURE ? `Captura de ${name}` : t === SHINY ? `Captura shiny de ${name}` : `${tierName(t)} de ${name}`}</option>`).join('')}
-      <option value="-1" ${mtier === -1 ? 'selected' : ''}>Estimación rápida (sin motor del juego)</option>
+      <option value="-1" ${mtier === -1 ? 'selected' : ''}>Estimación rápida (fórmula de duelos)</option>
     </select></label></div>`);
     $('#mtier').addEventListener('change', (e) => { panel.dataset.mtier = e.target.value; render(); });
   }
@@ -591,7 +590,7 @@ function viewMega(panel) {
   }
   counterSection(panel, { id: w.boss, level: 100, boss: true }, 6, {
     title: 'Mega-raid semanal', tags: ['Jefe'], advice: true,
-    note: `Estimación rápida con las reglas generales de los jefes (más optimista que los combates reales).${mz ? ' Para la captura, la captura shiny y la Élite con combates reales, elige en «Modo».' : ''}`,
+    note: `Estimación rápida con las reglas generales de los jefes (más optimista que la simulación combate a combate).${mz ? ' Para la captura, la captura shiny y la Élite simuladas combate a combate, elige en «Modo».' : ''}`,
   });
 }
 
@@ -698,7 +697,48 @@ function viewTower(panel) {
 }
 
 // --------------------------------------------------------------------------------------------
-// Legendarios y Élite + Simulador: combates reales con el motor del juego (src/realsim.js)
+// Legendarios y Élite + Simulador: combates contra legendarios con la simulación propia del Coach
+// (E.bossFight). Antes se jugaban con el código del propio juego, pero el juego ahora lo impide a
+// propósito (congela su código y bloquea otros dominios) y el Coach respeta esa decisión.
+let autoSeed = 1;
+function createEstimateSim() {
+  let nextId = 1;
+  const pending = new Set(), cancelled = new Set();
+  const teamOf = (q) => q.uids.map((u) => {
+    const m = MONS.find((x) => String(x.uid) === String(u));
+    return m && (q.ranks?.[m.uid] != null ? { ...m, rank: q.ranks[m.uid] } : m);
+  }).filter(Boolean);
+  return {
+    ready: () => Promise.resolve({}),
+    // q = { zone, tier, uids, ranks, runs, seed? }: con semilla, mismos «dados» para comparar equipos.
+    run(q, onProgress) {
+      const id = nextId++;
+      pending.add(id);
+      const base = q.seed != null ? q.seed * 100003 : (autoSeed += 7919) * 1009;
+      const p = (async () => {
+        const z = GAME.zones.find((x) => x.id === q.zone);
+        if (!z) throw new Error('No conozco ese legendario.');
+        const team = teamOf(q);
+        let wins = 0, done = 0;
+        while (done < q.runs) {
+          if (cancelled.has(id)) { pending.delete(id); return { id, wins, done, cancelled: true }; }
+          const n = Math.min(50, q.runs - done);
+          const r = E.bossFight(team, z, q.tier || 0, { runs: n, seed: base + done + 1 });
+          wins += r.wins; done += n;
+          onProgress?.({ id, wins, done });
+          await new Promise((res) => setTimeout(res, 0));
+        }
+        pending.delete(id);
+        return { id, wins, done };
+      })();
+      p.id = id;
+      return p;
+    },
+    cancel: (id) => { if (pending.has(id)) cancelled.add(id); },
+    cancelAll: () => { for (const id of pending) cancelled.add(id); },
+    destroy() { this.cancelAll(); },
+  };
+}
 
 const ZONE_RESULTS = new Map(); // `${zona}:${nivel}:${rangoMin}` -> { cands, best }
 let SIMSTATE = null;
@@ -822,7 +862,7 @@ async function optimizeZone(z, tier, minRank, onProgress, token, { screen = 30, 
 const progressHtml = (done, total, label) => `<div class="progress"><div class="muted">${label} ${fmt(done)} / ${fmt(total)}</div><div class="bar"><i style="width:${total ? (100 * done / total).toFixed(0) : 0}%"></i></div></div>`;
 
 function simUnavailable(err) {
-  return `<p class="warn">No he podido arrancar el motor del juego para simular combates reales: ${esc(err.message)}</p>`;
+  return `<p class="warn">No he podido simular estos combates: ${esc(err.message)}</p>`;
 }
 
 function viewZones(panel) {
@@ -842,10 +882,10 @@ function viewZones(panel) {
 }
 
 // Todas las Élite V: tu mejor equipo y su probabilidad de victoria contra cada legendario en Élite V,
-// con combates reales. Para que quepan todos en un par de minutos, cada uno se juega con menos combates
+// con la simulación propia. Para que quepan todos en un par de minutos, cada uno se juega con menos combates
 // que en «Legendarios y Élite» (el margen de error es mayor); desde cada fila se abre el análisis completo.
 let E5_TIER = 5; // 5: Élite V; 6: captura shiny
-const E5_OPTS = { screen: 8, final: 80, tag: 'e5:', maxCands: 5, zeroExtra: 0 };
+const E5_OPTS = { screen: 20, final: 200, tag: 'e5:', maxCands: 8, zeroExtra: 0 };
 const E5_ERRORS = new Map(); // `${legKey()}${nivel}:${zona}` -> mensaje
 function viewElite5(panel) {
   const zones = sortedZones();
@@ -856,7 +896,7 @@ function viewElite5(panel) {
       <option value="5" ${E5_TIER === 5 ? 'selected' : ''}>Élite V</option>
       <option value="6" ${E5_TIER === SHINY ? 'selected' : ''}>Captura shiny (después de la Élite V)</option></select></label></div>
     <h3>${E5_TIER === SHINY ? 'Captura shiny' : 'Élite V'} contra todos los legendarios</h3>
-    <p class="note">Para cada legendario, errante y mega legendaria, el Coach prueba varios equipos de tu colección con combates reales del motor del juego en ${E5_TIER === SHINY ? 'su captura shiny (la que se abre al ganar la Élite V)' : 'Élite V'} y se queda con el que más gana.${E5_TIER === SHINY ? ` Cada victoria tiene un ${fmt(100 * (GAME.config.ELITE?.CHROMA?.CATCH ?? 0.01))} % de captura, así que también te dice cuántos combates harían falta de media.` : ''} Como mucho ${cap} legendario y una mega por equipo, como en el juego. Se juegan como mucho 80 combates por legendario para que vaya rápido: pulsa «Ver análisis completo» para más combates, el mejor equipo a rango ${RANK_MAX()} y a quién subir.</p>
+    <p class="note">Para cada legendario, errante y mega legendaria, el Coach prueba varios equipos de tu colección combate a combate con la simulación propia del Coach (una estimación) en ${E5_TIER === SHINY ? 'su captura shiny (la que se abre al ganar la Élite V)' : 'Élite V'} y se queda con el que más gana.${E5_TIER === SHINY ? ` Cada victoria tiene un ${fmt(100 * (GAME.config.ELITE?.CHROMA?.CATCH ?? 0.01))} % de captura, así que también te dice cuántos combates harían falta de media.` : ''} Como mucho ${cap} legendario y una mega por equipo, como en el juego. Se juegan hasta 200 combates por legendario: pulsa «Ver análisis completo» para más combates, el mejor equipo a rango ${RANK_MAX()} y a quién subir.</p>
     <div id="e5-summary"></div>
   </div>
   <div class="card e5-list" id="e5-rows">${zones.map((z) => `<div class="e5-row" data-z="${z.id}">
@@ -940,7 +980,7 @@ function viewElite5(panel) {
   })();
 }
 
-// Equipo con combates reales contra una zona legendaria o su Élite, y a quién subir de rango.
+// Equipo con combates simulados contra una zona legendaria o su Élite, y a quién subir de rango.
 // La usan «Legendarios y Élite» y la Élite de la mega-raid.
 function zoneSection(panel, z, tier, { note = '' } = {}) {
   const foe = E.zoneFoe(z, effTier(tier));
@@ -958,12 +998,12 @@ function zoneSection(panel, z, tier, { note = '' } = {}) {
     box.innerHTML = `<div class="team-head"><h3>Tu mejor equipo (${rows.length})</h3>${head}</div>${counterCards(rows, foe)}`;
   };
   const first = zoneCandidates(z, tier, minRank)[0];
-  show(first, progressHtml(0, 1, 'Preparando el motor del juego…'));
+  show(first, progressHtml(0, 1, 'Preparando la simulación…'));
   SIM.ready()
     .then(() => optimizeZone(z, tier, minRank, (d, t) => {
       if (token !== renderToken) return;
       const bar = box.querySelector('.progress');
-      if (bar) bar.outerHTML = progressHtml(d, t, 'Simulando combates reales…');
+      if (bar) bar.outerHTML = progressHtml(d, t, 'Simulando combates…');
     }, token))
     .then((res) => {
       if (token !== renderToken) return;
@@ -983,7 +1023,7 @@ function zoneSection(panel, z, tier, { note = '' } = {}) {
           <thead><tr><th>Equipo</th><th class="num">Victorias</th><th class="num">%</th></tr></thead>
           <tbody>${cands.map((c) => `<tr><td>${teamNames(c.uids)}${[...c.uids].sort().join() === savedKey ? ' <span class="tag">tu equipo guardado</span>' : ''}</td><td class="num">${c.wins} / ${c.done}</td><td class="num">${fmt(100 * c.wins / c.done)} %</td></tr>`).join('')}</tbody>
         </table></div></details>
-        <p class="note">${RULES_NOTE} Primero simulo 30 combates con cada equipo candidato y luego repito muchos más con el mejor. El «±» es el margen de error de la simulación.</p>`);
+        <p class="note">${RULES_NOTE} Primero simulo 30 combates con cada equipo candidato y luego repito muchos más con el mejor. El «±» es el margen de error de la simulación. Es una estimación del Coach, no el combate del juego: comparada con combates reales del juego se desvía de media unos 10 puntos (más en algunos legendarios), así que úsala para comparar equipos más que como cifra exacta.</p>`);
       $('#to-sim').addEventListener('click', () => openInSim(z.id, tier, best.uids, res.ranks));
       panel.insertAdjacentHTML('beforeend', '<div class="card r5-card" id="zone-r5"></div><div class="card" id="rank-advice"></div>');
       zoneR5Box($('#zone-r5'), z, tier, foe, token);
@@ -992,17 +1032,17 @@ function zoneSection(panel, z, tier, { note = '' } = {}) {
     })
     .catch((err) => {
       if (err instanceof Cancelled || token !== renderToken) return;
-      // Sin el motor del juego no doy porcentaje: la estimación rápida no conoce la dureza de la Élite
+      // Si la simulación falla no doy porcentaje: la estimación rápida no conoce la dureza de la Élite
       // (resistencias, daño extra) ni la de los legendarios y saldría cerca del 100 % aunque no sea así.
-      show(first, '<p class="muted">Sin porcentaje de victoria: hace falta el motor del juego.</p>');
+      show(first, '<p class="muted">Sin porcentaje de victoria.</p>');
       box.insertAdjacentHTML('beforeend', simUnavailable(err));
     });
 }
 
-// ¿A quién subo de rango? con combates reales: el mejor equipo, y variantes con un solo Pokémon un
+// ¿A quién subo de rango? con combates simulados: el mejor equipo, y variantes con un solo Pokémon un
 // rango más (los del equipo y los mejores del banquillo, que entran en lugar del más flojo).
 // Todas las variantes se juegan con la misma semilla que el equipo de partida (mismos «dados»).
-// Mejor equipo a rango 5 contra una zona, con combates reales (después del equipo actual).
+// Mejor equipo a rango 5 contra una zona, con combates simulados (después del equipo actual).
 function zoneR5Box(box, z, tier, foe, token) {
   const R = RANK_MAX();
   box.innerHTML = `<h3>Mejor equipo a rango ${R}</h3>${progressHtml(0, 1, 'Esperando al equipo actual…')}`;
@@ -1071,7 +1111,7 @@ function zoneAdviceBox(box, z, tier, res, token) {
     const rows = adv.rows.slice().sort((a, b) => b.wins - a.wins);
     const pct = (w) => (100 * w) / adv.runs;
     box.innerHTML = `${head}
-      <p>Con tu mejor equipo ganas <b>${fmt(pct(adv.base))} %</b> en esta prueba (${adv.runs} combates reales). Si subieras a rango ${cap} a un solo Pokémon:</p>
+      <p>Con tu mejor equipo ganas <b>${fmt(pct(adv.base))} %</b> en esta prueba (${adv.runs} combates simulados). Si subieras a rango ${cap} a un solo Pokémon:</p>
       ${rows.length ? `<div class="table-wrap"><table class="advice">
         <thead><tr><th>#</th><th>Pokémon</th><th class="num">Rango</th><th>Victorias</th><th></th></tr></thead>
         <tbody>${rows.map((r, i) => `<tr><td>${i + 1}</td><td>${monLabel(r.mon)} <span class="muted">Nv. ${r.mon.level}</span>${r.inTeam ? '' : ` <span class="tag">banquillo</span><br><small class="muted">entra por ${esc(spName(r.out.id))}${r.out.shiny ? ' ★' : ''}</small>`}</td>
@@ -1091,7 +1131,7 @@ function zoneAdviceBox(box, z, tier, res, token) {
     box.innerHTML = `${head}<p class="muted">Tu equipo ya está en rango ${cap} y nadie del banquillo lo mejora subiéndolo a rango ${cap}.</p>${capNote ? `<p class="note">${capNote}</p>` : ''}`;
     return;
   }
-  box.innerHTML = `${head}<p>Pruebo, con combates reales, qué pasa si subes a rango ${cap} a cada Pokémon de tu equipo y a los ${ADVICE_BENCH} mejores del banquillo (${variants.length} pruebas de ${ADVICE_RUNS} combates).</p>
+  box.innerHTML = `${head}<p>Pruebo, con combates simulados, qué pasa si subes a rango ${cap} a cada Pokémon de tu equipo y a los ${ADVICE_BENCH} mejores del banquillo (${variants.length} pruebas de ${ADVICE_RUNS} combates).</p>
     ${capNote ? `<p class="note">${capNote}</p>` : ''}<div class="actions"><button class="primary" id="advice-go">Calcular a quién subir</button></div>`;
   box.querySelector('#advice-go').addEventListener('click', async (e) => {
     e.target.disabled = true;
@@ -1099,9 +1139,9 @@ function zoneAdviceBox(box, z, tier, res, token) {
     let base = 0;
     const prog = (d) => {
       const bar = token === renderToken && box.querySelector('.progress');
-      if (bar) bar.outerHTML = progressHtml(base + d, total, 'Simulando combates reales…');
+      if (bar) bar.outerHTML = progressHtml(base + d, total, 'Simulando combates…');
     };
-    box.insertAdjacentHTML('beforeend', progressHtml(0, total, 'Simulando combates reales…'));
+    box.insertAdjacentHTML('beforeend', progressHtml(0, total, 'Simulando combates…'));
     const seed = 1 + (z.id * 31 + tier) % 997;
     const play = async (uids, ranks) => {
       for (;;) {
@@ -1340,7 +1380,7 @@ function viewSim(panel) {
   const problems = simProblems(st);
   const reset = () => { st.result = null; render(); };
 
-  panel.insertAdjacentHTML('beforeend', `<p class="lead">Elige un combate y un equipo, ajusta el rango de cada Pokémon hasta donde podrías subirlo y simula. Cada combate se juega entero con el motor del propio juego, en tu navegador.</p>
+  panel.insertAdjacentHTML('beforeend', `<p class="lead">Elige un combate y un equipo, ajusta el rango de cada Pokémon hasta donde podrías subirlo y simula. Cada combate se simula golpe a golpe con la simulación propia del Coach, en tu navegador: es una estimación (no tiene en cuenta estados, velocidad ni otras mecánicas del juego).</p>
     ${zonePicker(z.id)}
     <div class="controls">
       <label>Dificultad<select id="s-tier">${tierOptions(st.tier, z)}</select></label>
@@ -1409,7 +1449,7 @@ function viewSim(panel) {
   $('#s-suggest').addEventListener('click', async (e) => {
     e.target.disabled = true;
     const box = $('#s-suggest-progress');
-    box.innerHTML = progressHtml(0, 1, 'Preparando el motor del juego…');
+    box.innerHTML = progressHtml(0, 1, 'Preparando la simulación…');
     try {
       await SIM.ready();
       const res = await optimizeZone(z, st.tier, st.minRank, (d, t) => { box.innerHTML = progressHtml(d, t, 'Probando equipos…'); }, token);
@@ -1426,7 +1466,7 @@ function viewSim(panel) {
 
   $('#s-go').addEventListener('click', async (e) => {
     e.target.disabled = true;
-    resultBox.innerHTML = progressHtml(0, 1, 'Preparando el motor del juego…');
+    resultBox.innerHTML = progressHtml(0, 1, 'Preparando la simulación…');
     const ranks = Object.fromEntries(st.slots.map((s) => [s.uid, effRank(s, st)]));
     try {
       await SIM.ready();
